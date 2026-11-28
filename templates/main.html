@@ -184,7 +184,8 @@
             <audio id="xyz" src="/siren_sound.mp3" preload="auto" loop="loop" autoplay="autoplay"></audio> alarm-->
         </div>
     <script>
-        var maxTemper = 0;
+        var maxTemper = parseFloat("{{ server_maxTemp }}") || 0;
+        var TEMP_WARN = {{ temp_warn|default(85) }};
 
         Number.prototype.clamp = function(min, max) {
             return Math.min(Math.max(this, min), max);
@@ -196,64 +197,69 @@
             update();
         }
 
-        var update_lock = false;
+        var pending_requests = 0;
+        function finish_request()
+        {
+            if (pending_requests > 0) {
+                pending_requests -= 1;
+            }
+        }
+
         function update()
         {
-            if (update_lock) { return; }
-            update_lock = true;
+            if (pending_requests > 0) { return; }
+            pending_requests = 3;
 
             ajax("/maxTemp", "get", update_ajax_maxTemp);
             ajax("/avgTemp", "get", update_ajax_avgTemp);
             ajax("/temp", "get", update_ajax);
-            
         }
 
         var alarmed = false;
         function update_ajax(obj)
         {
-            update_lock = false;
+            finish_request();
 
             if (obj.status == 200) {
-                var t = obj.responseText;
-                t = Math.round(parseFloat(t) * 10) / 10;
-                if ( t > maxTemper) {
+                var parsed = parseFloat(obj.responseText);
+                if (isNaN(parsed)) { return; }
+                var t = Math.round(parsed * 10) / 10;
+                if (t > maxTemper) {
                     update_element('tempMax-label', t);
-                    maxTemper=t;
+                    maxTemper = t;
                 }
                 update_temperature(t);
-                if (t >= 90 && !alarmed) {
+                if (t >= TEMP_WARN && !alarmed) {
                     trigger_alarm();
                     alarmed = true;
-                } else if (alarmed && t < 90) {
+                } else if (alarmed && t < TEMP_WARN) {
                     alarmed = false;
                     stop_alarm();
-                }            
+                }
             }
         }
         function update_ajax_maxTemp(obj)
         {   
-            //alert("spustil se update_ajax_maxTemp");
-            update_lock = false;
+            finish_request();
 
             if (obj.status == 200) {
-                var new_maxTemper = obj.responseText;
-                if(new_maxTemper > maxTemper){
+                var new_maxTemper = parseFloat(obj.responseText);
+                if (isNaN(new_maxTemper)) { return; }
+                new_maxTemper = Math.round(new_maxTemper * 10) / 10;
+                if (new_maxTemper > maxTemper) {
                     maxTemper = new_maxTemper;
                 }
-            //    alert("MaxTemper" + maxTemper);
-                maxTemper = Math.round(parseFloat(maxTemper) * 10) / 10;                
                 update_element('tempMax-label', maxTemper);                
             }
         }
         function update_ajax_avgTemp(obj)
         {   
-            //alert("spustil se update_ajax_maxTemp");
-            update_lock = false;
+            finish_request();
 
             if (obj.status == 200) {
-                var avgTemper = obj.responseText;
-            //    alert("MaxTemper" + maxTemper);
-                avgTemper = Math.round(parseFloat(avgTemper) * 10) / 10;                
+                var avgTemper = parseFloat(obj.responseText);
+                if (isNaN(avgTemper)) { return; }
+                avgTemper = Math.round(avgTemper * 10) / 10;                
                 update_element('tempAvg-label', avgTemper);                
             }
         }
@@ -264,34 +270,32 @@
         var delka_historie = {{ len }};
         var historie = {{ history|tojson }};
         var BLUE_LIMIT = 25;
-        var prvni_spusteni=true;
+        var DEFAULT_BAR_COLOR = "#0099CC";
+        var prvni_spusteni = true;
         console.log(historie);
         console.log(delka_historie);
+
+        function getTemperatureColor(percentage)
+        {
+            if (percentage < BLUE_LIMIT) {
+                return "#00008B";
+            }
+            var mixed = mix("ff0000", "FFED00", percentage, 40);
+            return mixed || DEFAULT_BAR_COLOR;
+        }
 
         function update_temperature(temperature)
         {
             update_element('temp-label', temperature);
             var percentage = (temperature).clamp(0, 100);
-            if(percentage<BLUE_LIMIT){
-                var color = "00008B";
-            }
-            else{
-                var color = mix("ff0000", "FFED00", percentage, 40);
-            }
+            var color = getTemperatureColor(percentage);
             
             document.getElementById("bar-in").style = "width: "+percentage+"%; background-color: " + color;
 
             if(prvni_spusteni){                
                 for (var i = 0; i < historie.length; i++) {
-                    /*update_element('temp-label', historie[i]);*/
                     var percentage_list = (historie[i]).clamp(0, 100);
-                    if(percentage_list<BLUE_LIMIT){
-                       var color_list = "00008B";
-                    }
-                    else{
-                       var color_list = mix("ff0000", "FFED00", percentage_list, 40);
-                    }
-                    document.getElementById("bar-in").style = "width: "+percentage_list+"%; background-color: " + color_list;
+                    var color_list = getTemperatureColor(percentage_list);
 
                     var el = createElementFromHTML("<div class='column' style='height: "+percentage_list+"%'><div class='in' style='background-color:" + color_list+"'></div>"+historie[i]+" °C</div>");
                     document.getElementById("graph").appendChild(el);
@@ -347,7 +351,7 @@
         function mix(color1, color2, percentage, threshold)
         {
             if (percentage < threshold) { return; }
-            posunuty_percentage= percentage-30;
+            var posunuty_percentage = percentage - 30;
             var cd1 = [];
             var cd2 = [];
             color1.match(/.{1,2}/g).forEach(element => {
@@ -384,16 +388,20 @@
                         obj = new ActiveXObject("Microsoft.XMLHTTP");
                     } catch(e) {
                         alert("Your browser does not support Ajax.");
+                        callback({ status: 0, responseText: "" });
                         return false;
                     }
                 }
             }
+            var done = false;
             obj.onreadystatechange = function() {
-                if(obj.readyState == 4) {
-                        callback(obj);
+                if (obj.readyState == 4 && !done) {
+                    done = true;
+                    callback(obj);
                 }
-            }
+            };
             obj.open(method, url, true);
+            obj.timeout = 8000;
             obj.send(params);
             return obj;
         }

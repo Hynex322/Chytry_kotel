@@ -12,10 +12,6 @@ from multiprocessing import Array,Manager
 
 import threading
 
-# gpio w1 init
-os.system('sudo modprobe w1-gpio')
-os.system('sudo modprobe w1-term')
-
 # config
 check_delay = 30  # delay between temp checks
 siren_btn_shutoff = 600  # shutoff time after btn press
@@ -46,23 +42,47 @@ ip = '192.168.43.102'
 remote_url = 'http://kotel.esy.es/upload'
 remote_key = 'secret_key'
 
-
-# secondary init
-tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
-sirena = Pin(siren_pin) #siren_relay = Relay(siren_pin)
-yellowLed = Pin(yellowLed_pin)
+# runtime state (inicializováno až v init_system pod __main__)
+tmp_sensor = None
+sirena = None
+yellowLed = None
 siren_ontime = 0
-bar = LedBar(bar_pins, temp_bounds)
-siren_stop_btn = Button(17, 27)
-history_60 = []  #list pro vypocet prumeru za 60 minut
-# Vytvoříme Manager pro sdílenou paměť
-manager = Manager()
-maxTemp = manager.Value('d', 0)  # 'd' znamená double (desetinné číslo)
-averageTemp = manager.Value('d', 0)
-history = manager.list()
-sos_omezeni_counter=False
-# turn off the relay
-Pin(26).low()
+bar = None
+siren_stop_btn = None
+history_60 = []  # list pro vypocet prumeru za 60 minut
+manager = None
+maxTemp = None
+averageTemp = None
+history = None
+sos_omezeni_counter = False
+
+
+def init_system():
+    global tmp_sensor, sirena, yellowLed, bar, siren_stop_btn
+    global manager, maxTemp, averageTemp, history
+
+    # gpio w1 init
+    os.system('sudo modprobe w1-gpio')
+    os.system('sudo modprobe w1-therm')
+
+    # secondary init
+    tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
+    sirena = Pin(siren_pin)  # siren_relay = Relay(siren_pin)
+    yellowLed = Pin(yellowLed_pin)
+    bar = LedBar(bar_pins, temp_bounds)
+    siren_stop_btn = Button(17, 27)
+
+    # Vytvoříme Manager pro sdílenou paměť
+    manager = Manager()
+    maxTemp = manager.Value('d', 0)  # 'd' znamená double (desetinné číslo)
+    averageTemp = manager.Value('d', 0)
+    history = manager.list()
+
+    # turn off the relay
+    Pin(26).low()
+
+    # definice jak casto se spusti ulozeni prumerne teploty
+    schedule.every().minute.do(PrumerTeploty)
 
 # functions definition
 def Start_alarm():
@@ -145,15 +165,19 @@ def run_scheduler():
 def PrumerTeploty():
     global averageTemp, history_60
 
-    temperature=tmp_sensor.get_temperature()
-    history_60.append(round(temperature , 1))  # Přidáme novou hodnotu
+    temperature = tmp_sensor.get_temperature()
+    if temperature is None:
+        print("[error] Nepodařilo se přečíst teplotu pro průměr.")
+        return
+
+    history_60.append(round(temperature, 1))  # Přidáme novou hodnotu
 
     if len(history_60) > 60:
         history_60.pop(0)  # Omezíme délku na 60 prvků
 
     if len(history_60) > 0:
         averageTemp.value = round(sum(history_60) / len(history_60), 1)
-    print("hodnota averageTemp: ", averageTemp )
+    print("hodnota averageTemp: ", averageTemp)
 
 def KontrolaVypnuti(history, pocet_kontrolovanych, roztopen_kotel):
     # Pokud je seznam kratší než požadovaný počet kontrolovaných prvků, vrátíme False
@@ -163,13 +187,10 @@ def KontrolaVypnuti(history, pocet_kontrolovanych, roztopen_kotel):
 
     # Procházíme prvky od konce seznamu směrem k začátku
     for ii in range(len(history) - 1, len(history) - 1 - pocet_kontrolovanych, -1):
-    	if history[ii] > LIMIT_VYPNUTI:
+        if history[ii] > LIMIT_VYPNUTI:
             print("Teplota je moc vysoká:", history[ii], "Kontrola pole:", ii)
             return False  # Okamžité ukončení při vysoké teplotě
     return True
-
-#definice jak casto se spusti ulozeni prumerne teploty
-schedule.every().minute.do(PrumerTeploty)
 
 # program loop
 def main():
@@ -185,30 +206,33 @@ def main():
         #print("[teplota]", temperature)
         schedule.run_pending()  # Zkontroluje, zda je čas na spuštění úlohy
 
-        if temperature >= temp_warn:
-            Start_alarm()
+        if temperature is not None:
+            if temperature >= temp_warn:
+                Start_alarm()
+            else:
+                Stop_alarm()
+            if temperature >= TEMP_SOS_WARN:
+                Sos()              
+            if temperature < lowBound:
+                yellowLed.high()
+            else:
+                yellowLed.low()
+
+            bar.display(temperature)
+
+            if maxTemp.value < temperature:
+                maxTemp.value = round(temperature, 1)
+                #print("Nová maximální hodnota: ", maxTemp.value)
+
+            if posledni_maxTemp < temperature:
+                posledni_maxTemp = temperature
+                #print("Nová posledni maximální hodnota: ", posledni_maxTemp)
+            elif ((temperature < (posledni_maxTemp - FALLaLARM)) and (temperature > SPODNI_ALARM_LIMIT)):
+                Decline_alert()
+                posledni_maxTemp = temperature
+                #print("Maximální teplota byla snížena na: ", posledni_maxTemp)
         else:
-            Stop_alarm()
-        if temperature >= TEMP_SOS_WARN:
-            Sos()              
-        if temperature < lowBound:
-            yellowLed.high()
-        else:
-            yellowLed.low()
-
-        bar.display(temperature)
-
-        if maxTemp.value < temperature:
-            maxTemp.value = round(temperature, 1)
-            #print("Nová maximální hodnota: ", maxTemp.value)
-
-        if posledni_maxTemp < temperature:
-            posledni_maxTemp = temperature
-            #print("Nová posledni maximální hodnota: ", posledni_maxTemp)
-        elif ((temperature < (posledni_maxTemp - FALLaLARM)) and (temperature > SPODNI_ALARM_LIMIT)):
-            Decline_alert()
-            posledni_maxTemp = temperature
-            #print("Maximální teplota byla snížena na: ", posledni_maxTemp)
+            print("[error] Čtení teploty selhalo, přeskakuji vyhodnocení pro tento cyklus.")
          
         for _ in range(int(check_delay / .1)):
             if siren_stop_btn.get():
@@ -221,7 +245,7 @@ def main():
                     ShutDown()
             else:
                 pressed_for = 0
-            if temperature < temp_bounds[0]:
+            if temperature is not None and temperature < temp_bounds[0]:
                 if blik_i > 60:
                     blik_i = 0
                     bar.light(0)
@@ -231,6 +255,9 @@ def main():
                     blik_i += 1
                     
             time.sleep(.1)
+
+        if temperature is None:
+            continue
 
         odpocet += check_delay
 
@@ -253,6 +280,7 @@ def main():
 
 # program start
 if __name__ == '__main__':
+    init_system()
     bar.snake(0.5, 5)  # start!
     print("Test sirény")
     sirena.high() #siren_relay.on()
@@ -263,7 +291,7 @@ if __name__ == '__main__':
     time.sleep(0.25)
     sirena.low() #siren_relay.off()
     print("Konec testu sirény")
-    Server.run_async(tmp_sensor, ip, history, maxTemp, averageTemp)
+    Server.run_async(tmp_sensor, ip, history, maxTemp, averageTemp, temp_warn)
     # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
     # Spustíme plánovač v samostatném vlákně
     scheduler_thread = threading.Thread(target=run_scheduler, daemon=True)
