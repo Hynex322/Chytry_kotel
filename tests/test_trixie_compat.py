@@ -25,6 +25,20 @@ class TestTrixieCompatibility(unittest.TestCase):
             if name.endswith(".sh"):
                 self.assertTrue(text.startswith("#!/usr/bin/env bash\n"), f"{name} musí mít shebang")
 
+        with open(os.path.join(PROJECT_DIR, "setup_trixie.sh"), "r", encoding="utf-8") as fh:
+            setup_text = fh.read()
+        for expected in (
+            "python3-rpi-lgpio",
+            "--system-site-packages",
+            "python-kasa",
+            "safe.directory",
+            "dtoverlay=w1-gpio",
+            "/etc/kotel/kasa_config.json",
+            "/etc/systemd/system/kotel.service",
+            "systemctl enable kotel.service",
+        ):
+            self.assertIn(expected, setup_text, f"setup_trixie.sh musí obsahovat '{expected}'")
+
     def test_reboot_template_has_no_hardcoded_ip(self):
         path = os.path.join(PROJECT_DIR, "templates", "reboot.html")
         with open(path, "r", encoding="utf-8") as fh:
