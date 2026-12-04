@@ -30,6 +30,9 @@ temp_bounds = [20, 120]  # bounds for LEDs
 temp_warn = 85  # limit temp for warning
 TEMP_SOS_WARN = 83 # limit temp for SOS warning
 SOS_OMEZENI_SPUSTENI = 480 # omezeni kolikrat za minutu se SOS spusti ve vterinach
+SOS_TREND_MINUTES = 3 # casove okno v minutach pro vyhodnoceni trendu teploty v Sos()
+SOS_RISING_PAUSES = (0.6, 0.4, 0.25, 0.15, 0.08)   # zrychlujici se pipani = efekt stoupani
+SOS_FALLING_PAUSES = (0.08, 0.15, 0.25, 0.4, 0.6)  # zpomalujici se pipani = efekt klesani
 press_for_turnoff = 50  # times btn is pressed to turnoff
 lowBound  = 40
 FALLaLARM = 2
@@ -301,25 +304,79 @@ def alert_short():
     time.sleep(0.2)
     sirena.low() #siren_relay.off()
 
-def Sos():
+def get_temperature_trend(current_temp=None, minutes=SOS_TREND_MINUTES):
+    """Vyhodnotí trend teploty za poslední ``minutes`` minuty z historie teploty.
+
+    Primárně využívá minutovou historii ``history_60`` (1 záznam / min),
+    případně záložně ``history``. Vrací ``("rising" | "falling" | "steady", diff)``.
+    """
+    samples = list(history_60)
+    if current_temp is not None:
+        latest = round(float(current_temp), 1)
+    elif samples:
+        latest = samples[-1]
+    elif history:
+        latest = history[-1]
+    else:
+        return "steady", 0.0
+
+    reference = None
+    if samples:
+        # history_60 má krok 1 minuta; pokud poslední záznam odpovídá aktuální minutě,
+        # hodnota před N minutami je na indexu -(minutes + 1), jinak -minutes.
+        if len(samples) >= minutes + 1:
+            reference = samples[-(minutes + 1)]
+        elif len(samples) >= minutes:
+            reference = samples[-minutes]
+        else:
+            reference = samples[0]
+    elif history:
+        hist_list = list(history)
+        if len(hist_list) >= 2:
+            reference = hist_list[-2]
+        elif current_temp is not None:
+            reference = hist_list[-1]
+
+    if reference is None:
+        return "steady", 0.0
+
+    diff = round(latest - float(reference), 2)
+    if diff > 0:
+        return "rising", diff
+    if diff < 0:
+        return "falling", diff
+    return "steady", 0.0
+
+
+def _play_short_effect(pauses):
+    """Přehraje sérii krátkých pípnutí alert_short() s proměnlivou pauzou."""
+    alert_short()
+    for pause in pauses:
+        time.sleep(pause)
+        alert_short()
+
+
+def Sos(current_temp=None):
     if Sos_omezeni():
-        alert_short()
-        time.sleep(0.1)
-        alert_short()
-        time.sleep(0.1)
-        alert_short()
-        time.sleep(0.1)
-        alert_long()
-        time.sleep(0.1)
-        alert_long()
-        time.sleep(0.1)
-        #alert_long() # pulka zrusena protoze je to pry otravne
-        #time.sleep(0.1)
-        #alert_short()
-        #time.sleep(0.1)
-        #alert_short()
-        #time.sleep(0.1)
-        #alert_short()
+        trend, diff = get_temperature_trend(current_temp=current_temp, minutes=SOS_TREND_MINUTES)
+        if trend == "rising":
+            print(f"[SOS] Teplota stoupá (+{diff:.1f} °C za {SOS_TREND_MINUTES} min) -> efekt stoupání")
+            _play_short_effect(SOS_RISING_PAUSES)
+        elif trend == "falling":
+            print(f"[SOS] Teplota klesá ({diff:.1f} °C za {SOS_TREND_MINUTES} min) -> efekt klesání")
+            _play_short_effect(SOS_FALLING_PAUSES)
+        else:
+            print(f"[SOS] Teplota stagnuje ({diff:+.1f} °C za {SOS_TREND_MINUTES} min) -> standardní SOS")
+            alert_short()
+            time.sleep(0.1)
+            alert_short()
+            time.sleep(0.1)
+            alert_short()
+            time.sleep(0.1)
+            alert_long()
+            time.sleep(0.1)
+            alert_long()
+            time.sleep(0.1)
 
 # Vytvoření plánovače
 scheduler = sched.scheduler(time.time, time.sleep)
@@ -395,7 +452,7 @@ def main():
             else:
                 Stop_alarm()
             if temperature >= TEMP_SOS_WARN:
-                Sos()              
+                Sos(temperature)
             if temperature < lowBound:
                 yellowLed.high()
             else:
