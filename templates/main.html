@@ -1,18 +1,24 @@
-﻿<html lang="cs">
+﻿<!DOCTYPE html>
+<html lang="cs">
     <head>
         <title>Kotel</title>
         <meta charset="utf-8">
         <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
-	<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
         <style>
+            *, *::before, *::after {
+                box-sizing: border-box;
+            }
             body {
                 background-color: hsl(0, 0%, 20%);
                 color: white;
                 font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
                 display: flex;
-                /*justify-content: center;*/
+                justify-content: center;
                 min-height: 100vh;
-                margin: 0px;
+                margin: 0;
+                padding: 16px 12px 28px;
+                overflow-x: hidden;
             }
             .alarmed {
                 background: linear-gradient(342deg, #333333, #ff2929) !important;
@@ -23,56 +29,78 @@
                 animation: pulse 1s ease infinite;
             }
             .main {
-                margin-top: 5vh;
+                width: 100%;
+                max-width: 740px;
+                margin: 12px auto 0;
                 text-align: center;
-                margin: 5vh auto 0;
+            }
+            .main h1 {
+                margin: 0 0 12px 0;
+                font-size: 2rem;
+            }
+            .stats {
+                font-size: 1.05rem;
+                line-height: 1.65;
+                margin-bottom: 14px;
+            }
+            .stats-main {
+                font-size: 1.35rem;
+                font-weight: bold;
             }
             .bar {
-                width: 300px;
+                width: 100%;
+                max-width: 340px;
                 border-radius: 10px;
-                height: 5px;
-                margin-top: 20px;
+                height: 8px;
                 background-color: #666;
-                margin: auto auto;
+                margin: 12px auto 18px;
+                overflow: hidden;
             }
             .inner {
                 border-radius: 10px;
-                height: 5px;
-                margin-top: 20px;
+                height: 100%;
                 background-color: #0099CC;
-                /*background-color: #57fd57;
-                background-color:#ff2929; alarm*/
                 transition-duration: 250ms;
             }
             .graph {
                 border-radius: 10px;
                 background-color: #666;
-                height: 300px;
-                width: 700px;
-                margin-top: 3vh;
-                padding: 20px;
-                display:flex;
+                height: 280px;
+                width: 100%;
+                max-width: 700px;
+                margin: 20px auto 0;
+                padding: 16px 12px 12px;
+                display: flex;
                 flex-direction: row;
                 justify-content: center;
                 align-items: flex-end;
-            }
-            .column .in {
-                height: calc(100% - 1em);
-                width: 50px;
-                border-radius: 5px;
-                /*background-color: #ffab3c;*/
-                background-color: #0099CC;
-                margin: 0 10px;
-                transition-duration: 250ms;
-                min-height: 1px !important;
-            }
-            .column .in:hover {
-                width: 60px;
+                gap: 8px;
             }
             .column {
-                /* color: transparent;  */
-                color:white;
+                flex: 1 1 0;
+                min-width: 0;
+                max-width: 62px;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: flex-end;
+                color: white;
+                font-size: 13px;
+                line-height: 1.2;
                 transition-duration: 250ms;
+            }
+            .column .in {
+                flex: 1 1 auto;
+                width: 100%;
+                max-width: 50px;
+                border-radius: 5px;
+                background-color: #0099CC;
+                margin: 0 0 4px 0;
+                transition-duration: 250ms;
+                min-height: 4px !important;
+            }
+            .column .in:hover {
+                filter: brightness(1.12);
             }
             .column:hover {
                 color: #ffab3c;
@@ -80,19 +108,19 @@
             }
             @keyframes poper {
                 0% {
-                    transform: scale(1);
+                    transform: translate(-50%, -50%) scale(1);
                 }
                 40% {
-                    transform: scale(1,1) rotate(15deg);
+                    transform: translate(-50%, -50%) scale(1,1) rotate(15deg);
                 }
                 50% {
-                    transform: scale(1.3) rotate(-15deg);
+                    transform: translate(-50%, -50%) scale(1.25) rotate(-15deg);
                 }
                 60% {
-                    transform: scale(1.1) rotate(15deg);
+                    transform: translate(-50%, -50%) scale(1.1) rotate(15deg);
                 }
                 100% {
-                    transform: scale(1);
+                    transform: translate(-50%, -50%) scale(1);
                 }
             }
             @-webkit-keyframes pulse {
@@ -111,53 +139,75 @@
                 100%{background-position:88% 0%}
             }
             .alarm {
-                border-radius: 250px;
-                height: 250px;
-                width: 250px;
+                border-radius: 50%;
+                height: min(240px, 60vw);
+                width: min(240px, 60vw);
                 background-color: #ff2b2b;
-                animation: poper 1s;
-                animation-iteration-count: infinite;
-                margin-top: 20px;
+                animation: poper 1s infinite;
                 background-image: url("{{ url_for('static', filename='siren_image.png') }}");
-                background-size:70%;
+                background-size: 70%;
                 background-repeat: no-repeat;
                 background-position: center;
-                position: absolute;
-                top: calc(50% - 125px);
-                left: calc(50% - 125px);
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                pointer-events: none;
+                z-index: 100;
+            }
+            .actions-table {
+                width: 100%;
+                max-width: 440px;
+                margin: 0 auto;
+                border-collapse: separate;
+                border-spacing: 6px;
+                table-layout: fixed;
+                background: transparent;
+                border: none;
+            }
+            .actions-table td {
+                border: 2px solid #1f1f1f;
+                border-radius: 10px;
+                padding: 4px;
+                height: 64px;
+                background-color: #555;
+            }
+            .odkaz {
+                text-decoration: none;
+                display: block;
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                cursor: pointer;
             }
             .button {
                 text-align: center;
                 text-decoration: none;
-                display: inline-block;
+                display: flex;
+                align-items: center;
+                justify-content: center;
                 width: 100%;
-                height: 85%;
-                border-radius: 10px;
+                height: 100%;
+                min-height: 48px;
+                padding: 6px 4px;
+                border: none;
+                border-radius: 8px;
                 font-size: 15px;
-                margin: 4px 2px;
+                font-weight: bold;
+                color: white;
+                margin: 0;
                 background-color: #03b538;
+                cursor: pointer;
+                -webkit-tap-highlight-color: transparent;
             }
-            
-            .odkaz {
-  
-                    text-decoration: none;
-                    text-decoration-color: red;
-                    display: inline-block;
-                    font-size: 15px;
-                    margin: 4px 2px;
-                    cursor: pointer;
-                }
-                
-            table, td {
-                border: 3px solid black;
-                /*padding: 10px;*/
-                height: 95px;
-                background-color: #6d6b6b;
+            .button:active {
+                filter: brightness(0.9);
             }
 
             .kasa-panel {
-                margin: 20px auto;
-                padding: 16px 20px;
+                margin: 16px auto 0;
+                padding: 16px;
+                width: 100%;
                 max-width: 440px;
                 background-color: #4a4a4a;
                 border: 2px solid #222;
@@ -175,7 +225,8 @@
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                gap: 12px;
+                flex-wrap: wrap;
+                gap: 10px 12px;
                 margin-bottom: 14px;
             }
             .kasa-switch-label {
@@ -284,24 +335,77 @@
                 color: #ff7b7b;
             }
 
+            @media (max-width: 600px) {
+                body {
+                    padding: 10px 8px 20px;
+                }
+                .main {
+                    margin-top: 4px;
+                }
+                .main h1 {
+                    font-size: 1.7rem;
+                }
+                .actions-table {
+                    display: block;
+                    border-spacing: 0;
+                }
+                .actions-table tbody {
+                    display: block;
+                }
+                .actions-table tr {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    gap: 8px;
+                }
+                .actions-table td {
+                    display: block;
+                    height: 58px;
+                }
+                .graph {
+                    height: 220px;
+                    padding: 12px 6px 8px;
+                    gap: 4px;
+                }
+                .column {
+                    font-size: 10px;
+                }
+                .kasa-panel {
+                    padding: 14px 12px;
+                }
+                .kasa-field {
+                    flex: 1 1 130px;
+                    font-size: 13px;
+                }
+                .kasa-field input {
+                    width: 100%;
+                    max-width: 130px;
+                    padding: 8px;
+                }
+                .kasa-save-btn {
+                    width: 100%;
+                    padding: 11px 16px;
+                }
+            }
+
         </style>
     </head>
     <body onload="start_listening()">
         <div class="main">
-            <h1 style="margin: auto auto">Kotel</h1>
-            Teplota: <span id="temp-label">{{ temp }}</span> °C<BR>
-            Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C<BR>
-            Prum. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C
+            <h1>Kotel</h1>
+            <div class="stats">
+                <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
+                <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
+                <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
+            </div>
             <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
-            
-            <BR>
-            <table WIDTH = 360 ALIGN = center>
-            <TR text-align: center>
-                <TD><a href="/shutdown" class= "odkaz"><button class="button">Vypnout</button></a></TD>
-                <TD><a href="/reboot" class= "odkaz"><button class="button">Reboot</button></a></TD>
-                <TD><a href="/update" class= "odkaz"><button class="button">Update</button></a></TD>
-                <TD><a href="#" class="odkaz" onclick="toggleKasaPanel(); return false;"><button type="button" id="settings-btn" class="button">Nastaveni</button></a></TD>
-            </TR>
+
+            <table class="actions-table">
+            <tr>
+                <td><a href="/shutdown" class="odkaz"><button class="button">Vypnout</button></a></td>
+                <td><a href="/reboot" class="odkaz"><button class="button">Reboot</button></a></td>
+                <td><a href="/update" class="odkaz"><button class="button">Update</button></a></td>
+                <td><a href="#" class="odkaz" onclick="toggleKasaPanel(); return false;"><button type="button" id="settings-btn" class="button">Nastaveni</button></a></td>
+            </tr>
             </table>
 
             <div class="kasa-panel hidden" id="kasa-panel">
