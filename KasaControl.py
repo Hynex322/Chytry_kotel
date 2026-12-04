@@ -22,6 +22,7 @@ Poznámka k Raspberry Pi Zero / Raspbian GNU/Linux 10 (Buster):
 import argparse
 import asyncio
 import json
+import math
 import os
 import stat
 import sys
@@ -37,9 +38,112 @@ DEFAULT_LOW_TARGET_TEMP = 5.0
 DEFAULT_TIMEOUT = 10
 DEFAULT_RETRY_INTERVAL = 60.0
 
+MIN_THRESHOLD_TEMP = 0.0
+MAX_THRESHOLD_TEMP = 120.0
+
 SYSTEM_CONFIG_PATH = "/etc/kotel/kasa_config.json"
 CONFIG_ENV_VAR = "KASA_CONFIG_PATH"
 CONFIG_FILENAME = "kasa_config.json"
+
+SETTINGS_ENV_VAR = "KASA_SETTINGS_PATH"
+SETTINGS_FILENAME = "kasa_settings.json"
+
+
+def get_default_settings_path(base_dir: Optional[str] = None) -> str:
+    """Vrátí cestu ke konfiguračnímu souboru pro trvalé uložení teplotních prahů."""
+    env_path = os.environ.get(SETTINGS_ENV_VAR)
+    if env_path:
+        return os.path.expanduser(env_path)
+    project_dir = os.path.abspath(base_dir or os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(project_dir, SETTINGS_FILENAME)
+
+
+def validate_thresholds(
+    high_temp_threshold: Any,
+    low_temp_threshold: Any,
+) -> Tuple[float, float]:
+    """Zvaliduje horní a spodní prahovou teplotu pro ovládání Kasa."""
+    try:
+        high = round(float(high_temp_threshold), 1)
+        low = round(float(low_temp_threshold), 1)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Teplotní prahy musí být platná čísla.") from exc
+
+    if not (math.isfinite(high) and math.isfinite(low)):
+        raise ValueError("Teplotní prahy musí být konečná čísla.")
+    if low < MIN_THRESHOLD_TEMP or high > MAX_THRESHOLD_TEMP:
+        raise ValueError(
+            f"Teplotní prahy musí být v rozsahu {MIN_THRESHOLD_TEMP:.0f} až {MAX_THRESHOLD_TEMP:.0f} °C."
+        )
+    if low >= high:
+        raise ValueError("Spodní prahová teplota musí být menší než horní prahová teplota.")
+
+    return high, low
+
+
+def load_kasa_settings(
+    settings_path: Optional[str] = None,
+    default_high: float = DEFAULT_HIGH_TEMP_THRESHOLD,
+    default_low: float = DEFAULT_LOW_TEMP_THRESHOLD,
+) -> Tuple[Dict[str, float], str]:
+    """Načte uložené teplotní prahy z JSON souboru; při chybě nebo neexistenci vrátí výchozí."""
+    resolved = os.path.expanduser(settings_path) if settings_path else get_default_settings_path()
+    defaults = {
+        "high_temp_threshold": float(default_high),
+        "low_temp_threshold": float(default_low),
+    }
+
+    if not os.path.isfile(resolved):
+        return defaults, resolved
+
+    try:
+        with open(resolved, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ValueError("Soubor nastavení musí obsahovat JSON objekt.")
+
+        high, low = validate_thresholds(
+            data.get("high_temp_threshold", default_high),
+            data.get("low_temp_threshold", default_low),
+        )
+        return {"high_temp_threshold": high, "low_temp_threshold": low}, resolved
+    except Exception as exc:
+        print(f"[kasa][warn] Nepodařilo se načíst uložené prahy z {resolved}: {exc}. Používám výchozí.")
+        return defaults, resolved
+
+
+def save_kasa_settings(
+    high_temp_threshold: Any,
+    low_temp_threshold: Any,
+    settings_path: Optional[str] = None,
+) -> Tuple[Dict[str, float], str]:
+    """Validuje a atomicky uloží teplotní prahy do JSON souboru (přežije restart/vypnutí)."""
+    high, low = validate_thresholds(high_temp_threshold, low_temp_threshold)
+    resolved = os.path.expanduser(settings_path) if settings_path else get_default_settings_path()
+    parent_dir = os.path.dirname(os.path.abspath(resolved))
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+
+    payload = {
+        "high_temp_threshold": high,
+        "low_temp_threshold": low,
+    }
+    tmp_path = f"{resolved}.{os.getpid()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, resolved)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+    return payload, resolved
 
 
 def get_default_config_paths(base_dir: Optional[str] = None) -> List[str]:
@@ -457,14 +561,14 @@ class KasaThermostatController:
         retry_interval: float = DEFAULT_RETRY_INTERVAL,
         search_paths: Optional[Sequence[str]] = None,
         start_worker: bool = True,
+        enabled: bool = True,
     ) -> None:
-        if low_temp_threshold >= high_temp_threshold:
-            raise ValueError("low_temp_threshold musí být menší než high_temp_threshold.")
+        high, low = validate_thresholds(high_temp_threshold, low_temp_threshold)
 
         self.config_path = config_path
         self.search_paths = search_paths
-        self.high_temp_threshold = float(high_temp_threshold)
-        self.low_temp_threshold = float(low_temp_threshold)
+        self.high_temp_threshold = high
+        self.low_temp_threshold = low
         self.high_target_temp = float(high_target_temp)
         self.low_target_temp = float(low_target_temp)
         self.retry_interval = float(retry_interval)
@@ -473,6 +577,7 @@ class KasaThermostatController:
         self._wakeup = threading.Event()
         self._stop_event = threading.Event()
 
+        self._enabled: bool = bool(enabled)
         self._desired_target: Optional[float] = None
         self._applied_target: Optional[float] = None
         self._last_attempt_target: Optional[float] = None
@@ -488,6 +593,38 @@ class KasaThermostatController:
 
         if start_worker:
             self.start()
+
+    @property
+    def enabled(self) -> bool:
+        with self._lock:
+            return self._enabled
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Aktivuje nebo deaktivuje automatické ovládání hlavic Kasa."""
+        new_enabled = bool(enabled)
+        with self._lock:
+            if self._enabled == new_enabled:
+                return
+            self._enabled = new_enabled
+            if new_enabled:
+                # Při znovuzapnutí vynulujeme předchozí stav, aby se teplota znovu vyhodnotila.
+                self._desired_target = None
+                self._applied_target = None
+                self._last_attempt_target = None
+                self._last_attempt_ts = 0.0
+                print("[kasa] Automatické ovládání Kasa ZAPNUTO.")
+            else:
+                print("[kasa] Automatické ovládání Kasa VYPNUTO.")
+
+    def set_thresholds(self, high_temp_threshold: float, low_temp_threshold: float) -> None:
+        """Aktualizuje horní a spodní prahovou teplotu za běhu."""
+        high, low = validate_thresholds(high_temp_threshold, low_temp_threshold)
+        with self._lock:
+            if self.high_temp_threshold == high and self.low_temp_threshold == low:
+                return
+            self.high_temp_threshold = high
+            self.low_temp_threshold = low
+            print(f"[kasa] Aktualizovány teplotní prahy: horní={high:.1f} °C, spodní={low:.1f} °C")
 
     @property
     def desired_target(self) -> Optional[float]:
@@ -539,9 +676,12 @@ class KasaThermostatController:
         """
         if sensor_temperature is None:
             return None
-        if sensor_temperature > self.high_temp_threshold:
+        with self._lock:
+            high = self.high_temp_threshold
+            low = self.low_temp_threshold
+        if sensor_temperature > high:
             return self.high_target_temp
-        if sensor_temperature < self.low_temp_threshold:
+        if sensor_temperature < low:
             return self.low_target_temp
         return None
 
@@ -569,10 +709,16 @@ class KasaThermostatController:
 
         Vrací aktuální požadovanou cílovou teplotu hlavic (nebo ``None``).
         """
+        if not self.enabled:
+            return None
+
         new_target = self.compute_target_temperature(sensor_temperature)
         should_wake = False
 
         with self._lock:
+            if not self._enabled:
+                return None
+
             if new_target is not None:
                 if self._desired_target != new_target:
                     print(
@@ -630,6 +776,7 @@ class KasaThermostatController:
         """Smyčka na pozadí, která posílá příkazy bráně KH100."""
         while not self._stop_event.is_set():
             with self._lock:
+                enabled = self._enabled
                 target = self._desired_target
                 applied = self._applied_target
                 last_target = self._last_attempt_target
@@ -638,7 +785,7 @@ class KasaThermostatController:
             wait_timeout = self.retry_interval
             should_run = False
 
-            if target is not None and target != applied:
+            if enabled and target is not None and target != applied:
                 elapsed = time.monotonic() - last_attempt if last_attempt > 0 else self.retry_interval
                 if last_target != target or elapsed >= self.retry_interval:
                     should_run = True
@@ -648,6 +795,8 @@ class KasaThermostatController:
             if should_run:
                 self._wakeup.clear()
                 with self._lock:
+                    if not self._enabled:
+                        continue
                     target = self._desired_target
                     self._last_attempt_target = target
                     self._last_attempt_ts = time.monotonic()

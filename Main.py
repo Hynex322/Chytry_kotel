@@ -11,7 +11,12 @@ import RPi.GPIO as GPIO
 import schedule
 
 from Button import Button
-from KasaControl import KasaThermostatController
+from KasaControl import (
+    DEFAULT_HIGH_TEMP_THRESHOLD,
+    DEFAULT_LOW_TEMP_THRESHOLD,
+    KasaThermostatController,
+    load_kasa_settings,
+)
 from LedBar import LedBar
 from Pin import Pin
 from Relay import Relay
@@ -35,11 +40,12 @@ LIMIT_VYPNUTI = 30     #°C #Hranice automatickeho vypnuti
 SPODNI_ALARM_LIMIT= 45 #°C #Spodni hranice od kdy prestane hlasit FALLaLARM
 
 # Kasa KH100 / KE100 config (přihlašovací údaje se načítají ze souboru mimo Git)
-KASA_HIGH_TEMP = 80    # °C - při překročení se na hlavicích nastaví KASA_TARGET_HIGH
-KASA_LOW_TEMP = 70     # °C - při poklesu pod tuto hodnotu se nastaví KASA_TARGET_LOW
+KASA_HIGH_TEMP = DEFAULT_HIGH_TEMP_THRESHOLD  # °C - výchozí horní práh (nastaví KASA_TARGET_HIGH)
+KASA_LOW_TEMP = DEFAULT_LOW_TEMP_THRESHOLD    # °C - výchozí spodní práh (nastaví KASA_TARGET_LOW)
 KASA_TARGET_HIGH = 30  # °C
 KASA_TARGET_LOW = 5    # °C
-KASA_CONFIG_PATH = None  # None = automatické hledání (/etc/kotel/kasa_config.json, ../kasa_config.json, ...)
+KASA_CONFIG_PATH = None    # None = automatické hledání (/etc/kotel/kasa_config.json, ../kasa_config.json, ...)
+KASA_SETTINGS_PATH = None  # None = kasa_settings.json (uložené teplotní prahy z webu)
 
 main_tmp_sensor = '28-00000a10a10f'
 
@@ -63,6 +69,7 @@ siren_ontime = 0
 bar = None
 siren_stop_btn = None
 kasa_controller = None
+kasa_state = None
 server_process = None
 history_60 = []  # list pro vypocet prumeru za 60 minut
 manager = None
@@ -114,19 +121,26 @@ def _run_power_action(action):
 
 def init_shared_state():
     """Inicializuje sdílený stav a objekty bez otevření GPIO a bez spuštění vláken."""
-    global tmp_sensor, kasa_controller
+    global tmp_sensor, kasa_controller, kasa_state
     global manager, maxTemp, averageTemp, history
 
     _enable_w1_modules()
 
+    saved_settings, _ = load_kasa_settings(
+        settings_path=KASA_SETTINGS_PATH,
+        default_high=KASA_HIGH_TEMP,
+        default_low=KASA_LOW_TEMP,
+    )
+
     tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
     kasa_controller = KasaThermostatController(
         config_path=KASA_CONFIG_PATH,
-        high_temp_threshold=KASA_HIGH_TEMP,
-        low_temp_threshold=KASA_LOW_TEMP,
+        high_temp_threshold=saved_settings["high_temp_threshold"],
+        low_temp_threshold=saved_settings["low_temp_threshold"],
         high_target_temp=KASA_TARGET_HIGH,
         low_target_temp=KASA_TARGET_LOW,
         start_worker=False,
+        enabled=True,  # Výchozí stav po zapnutí/restartu je vždy ZAPNUTO
     )
 
     # Vytvoříme Manager pro sdílenou paměť (před spuštěním vláken i před otevřením GPIO)
@@ -134,10 +148,46 @@ def init_shared_state():
     maxTemp = manager.Value('d', 0)  # 'd' znamená double (desetinné číslo)
     averageTemp = manager.Value('d', 0)
     history = manager.list()
+    kasa_state = manager.dict({
+        "enabled": True,
+        "high_temp_threshold": saved_settings["high_temp_threshold"],
+        "low_temp_threshold": saved_settings["low_temp_threshold"],
+    })
 
     # definice jak casto se spusti ulozeni prumerne teploty
     schedule.clear()
     schedule.every().minute.do(PrumerTeploty)
+
+
+def sync_kasa_state(last_temperature=None):
+    """Synchronizuje přepínač a prahy Kasa změněné přes webové rozhraní do řadiče."""
+    if kasa_controller is None or kasa_state is None:
+        return
+
+    try:
+        enabled = bool(kasa_state.get("enabled", True))
+        high = float(kasa_state.get("high_temp_threshold", kasa_controller.high_temp_threshold))
+        low = float(kasa_state.get("low_temp_threshold", kasa_controller.low_temp_threshold))
+    except Exception:
+        return
+
+    changed = (
+        kasa_controller.enabled != enabled
+        or kasa_controller.high_temp_threshold != high
+        or kasa_controller.low_temp_threshold != low
+    )
+    if not changed:
+        return
+
+    try:
+        kasa_controller.set_thresholds(high, low)
+    except ValueError as exc:
+        print(f"[kasa][warn] Neplatné prahy ze sdíleného stavu: {exc}")
+
+    kasa_controller.set_enabled(enabled)
+
+    if enabled and last_temperature is not None:
+        kasa_controller.update_for_temperature(last_temperature)
 
 
 def init_gpio():
@@ -163,7 +213,7 @@ def init_system(start_kasa_worker=True):
 
 def cleanup_system():
     """Bezpečně ukončí vlákna, webový server a uvolní GPIO linky pro lgpio/rpi-lgpio."""
-    global server_process, manager
+    global server_process, manager, kasa_state
 
     _stop_event.set()
 
@@ -198,6 +248,7 @@ def cleanup_system():
         except Exception:
             pass
         manager = None
+        kasa_state = None
 
     if hasattr(GPIO, "cleanup"):
         try:
@@ -335,6 +386,7 @@ def main():
         #print("[teplota]", temperature)
         schedule.run_pending()  # Zkontroluje, zda je čas na spuštění úlohy
 
+        sync_kasa_state()
         if temperature is not None:
             if kasa_controller is not None:
                 kasa_controller.update_for_temperature(temperature)
@@ -365,9 +417,11 @@ def main():
         else:
             print("[error] Čtení teploty selhalo, přeskakuji vyhodnocení pro tento cyklus.")
          
-        for _ in range(int(check_delay / .1)):
+        for tick in range(int(check_delay / .1)):
             if _stop_event.is_set():
                 return
+            if tick % 10 == 0:
+                sync_kasa_state(last_temperature=temperature)
             if siren_stop_btn.get():
                 if siren_ontime < time.time():
                     print("[log]", "Alarm was paused")
@@ -434,7 +488,16 @@ if __name__ == '__main__':
 
         # 2. Spuštění webového serveru PŘED otevřením GPIO a PŘED spuštěním vláken
         #    (na Python 3.13 + rpi-lgpio zabraňuje varování/deadlocku při fork() i chybě 'GPIO busy')
-        server_process = Server.run_async(tmp_sensor, ip, history, maxTemp, averageTemp, temp_warn)
+        server_process = Server.run_async(
+            tmp_sensor,
+            ip,
+            history,
+            maxTemp,
+            averageTemp,
+            temp_warn,
+            kasa_state=kasa_state,
+            kasa_settings_path=KASA_SETTINGS_PATH,
+        )
         # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
 
         # 3. Inicializace GPIO a startovní test

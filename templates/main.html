@@ -153,7 +153,136 @@
                 /*padding: 10px;*/
                 height: 95px;
                 background-color: #6d6b6b;
-            }            
+            }
+
+            .kasa-panel {
+                margin: 20px auto;
+                padding: 16px 20px;
+                max-width: 440px;
+                background-color: #4a4a4a;
+                border: 2px solid #222;
+                border-radius: 10px;
+                text-align: center;
+            }
+            .kasa-panel.hidden {
+                display: none;
+            }
+            .kasa-panel h2 {
+                margin: 0 0 12px 0;
+                font-size: 18px;
+            }
+            .kasa-switch-row {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 12px;
+                margin-bottom: 14px;
+            }
+            .kasa-switch-label {
+                font-size: 15px;
+                font-weight: bold;
+            }
+            .kasa-switch {
+                position: relative;
+                display: inline-block;
+                width: 60px;
+                height: 32px;
+                flex-shrink: 0;
+            }
+            .kasa-switch input {
+                opacity: 0;
+                width: 0;
+                height: 0;
+            }
+            .kasa-slider {
+                position: absolute;
+                cursor: pointer;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                background-color: #b83232;
+                transition: background-color 200ms;
+                border-radius: 32px;
+            }
+            .kasa-slider:before {
+                position: absolute;
+                content: "";
+                height: 24px;
+                width: 24px;
+                left: 4px;
+                bottom: 4px;
+                background-color: white;
+                transition: transform 200ms;
+                border-radius: 50%;
+            }
+            .kasa-switch input:checked + .kasa-slider {
+                background-color: #03b538;
+            }
+            .kasa-switch input:checked + .kasa-slider:before {
+                transform: translateX(28px);
+            }
+            .kasa-switch-status {
+                font-size: 14px;
+                font-weight: bold;
+                min-width: 72px;
+                text-align: left;
+            }
+            .kasa-switch-status.kasa-on {
+                color: #6df57e;
+            }
+            .kasa-switch-status.kasa-off {
+                color: #ff7b7b;
+            }
+            .kasa-thresholds {
+                display: flex;
+                justify-content: center;
+                gap: 14px;
+                flex-wrap: wrap;
+                margin-bottom: 12px;
+            }
+            .kasa-field {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 4px;
+                font-size: 14px;
+            }
+            .kasa-field input {
+                width: 110px;
+                padding: 6px 8px;
+                border-radius: 6px;
+                border: 1px solid #222;
+                font-size: 16px;
+                text-align: center;
+                background-color: #2b2b2b;
+                color: white;
+            }
+            .kasa-save-btn {
+                padding: 8px 18px;
+                border: none;
+                border-radius: 8px;
+                background-color: #0099CC;
+                color: white;
+                font-size: 15px;
+                font-weight: bold;
+                cursor: pointer;
+            }
+            .kasa-save-btn:hover {
+                background-color: #007ea8;
+            }
+            .kasa-feedback {
+                margin-top: 8px;
+                min-height: 18px;
+                font-size: 13px;
+                font-weight: bold;
+            }
+            .kasa-feedback.ok {
+                color: #6df57e;
+            }
+            .kasa-feedback.err {
+                color: #ff7b7b;
+            }
 
         </style>
     </head>
@@ -166,14 +295,61 @@
             <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
             
             <BR>
-            <table WIDTH = 270 ALIGN = center>
+            <table WIDTH = 360 ALIGN = center>
             <TR text-align: center>
                 <TD><a href="/shutdown" class= "odkaz"><button class="button">Vypnout</button></a></TD>
                 <TD><a href="/reboot" class= "odkaz"><button class="button">Reboot</button></a></TD>
                 <TD><a href="/update" class= "odkaz"><button class="button">Update</button></a></TD>
+                <TD><a href="#" class="odkaz" onclick="toggleKasaPanel(); return false;"><button type="button" id="settings-btn" class="button">Nastaveni</button></a></TD>
             </TR>
-            </table>      
-                     
+            </table>
+
+            <div class="kasa-panel hidden" id="kasa-panel">
+                <h2>Ovládání hlavic Kasa</h2>
+                <div class="kasa-switch-row">
+                    <span class="kasa-switch-label">Ovládání hlavic:</span>
+                    <label class="kasa-switch" title="Zapnout / vypnout automatické ovládání hlavic Kasa">
+                        <input
+                            type="checkbox"
+                            id="kasa-toggle-input"
+                            {{ 'checked' if kasa_enabled|default(true) else '' }}
+                            onchange="toggleKasa(this.checked)">
+                        <span class="kasa-slider"></span>
+                    </label>
+                    <span
+                        id="kasa-toggle-status"
+                        class="kasa-switch-status {{ 'kasa-on' if kasa_enabled|default(true) else 'kasa-off' }}">
+                        {{ 'ZAPNUTO' if kasa_enabled|default(true) else 'VYPNUTO' }}
+                    </span>
+                </div>
+                <div class="kasa-thresholds">
+                    <label class="kasa-field" for="kasa-high-input">
+                        Horní práh (otevřít na 30 °C)
+                        <input
+                            id="kasa-high-input"
+                            type="number"
+                            step="0.5"
+                            min="1"
+                            max="120"
+                            value="{{ kasa_high_temp|default(80.0) }}">
+                    </label>
+                    <label class="kasa-field" for="kasa-low-input">
+                        Spodní práh (zavřít na 5 °C)
+                        <input
+                            id="kasa-low-input"
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            max="119"
+                            value="{{ kasa_low_temp|default(70.0) }}">
+                    </label>
+                </div>
+                <button type="button" id="kasa-save-btn" class="kasa-save-btn" onclick="saveKasaThresholds()">
+                    Uložit prahy
+                </button>
+                <div id="kasa-feedback" class="kasa-feedback"></div>
+            </div>
+
             <div id="graph" class="graph">
 
             </div>
@@ -213,6 +389,134 @@
             ajax("/maxTemp", "get", update_ajax_maxTemp);
             ajax("/avgTemp", "get", update_ajax_avgTemp);
             ajax("/temp", "get", update_ajax);
+            refreshKasaState();
+        }
+
+        function toggleKasaPanel()
+        {
+            var panel = document.getElementById("kasa-panel");
+            if (!panel) { return; }
+            panel.classList.toggle("hidden");
+            if (!panel.classList.contains("hidden")) {
+                refreshKasaState();
+            }
+        }
+
+        function setKasaFeedback(text, isError)
+        {
+            var el = document.getElementById("kasa-feedback");
+            if (!el) { return; }
+            el.textContent = text || "";
+            el.className = "kasa-feedback" + (text ? (isError ? " err" : " ok") : "");
+        }
+
+        function applyKasaStateToUI(data, forceInputs)
+        {
+            if (!data) { return; }
+            var toggleInput = document.getElementById("kasa-toggle-input");
+            var toggleStatus = document.getElementById("kasa-toggle-status");
+            if (typeof data.enabled === "boolean") {
+                if (toggleInput) {
+                    toggleInput.checked = data.enabled;
+                }
+                if (toggleStatus) {
+                    toggleStatus.textContent = data.enabled ? "ZAPNUTO" : "VYPNUTO";
+                    toggleStatus.className = "kasa-switch-status " + (data.enabled ? "kasa-on" : "kasa-off");
+                }
+            }
+            if (typeof data.high_temp_threshold === "number") {
+                var highInput = document.getElementById("kasa-high-input");
+                if (highInput && (forceInputs || document.activeElement !== highInput)) {
+                    highInput.value = data.high_temp_threshold;
+                }
+            }
+            if (typeof data.low_temp_threshold === "number") {
+                var lowInput = document.getElementById("kasa-low-input");
+                if (lowInput && (forceInputs || document.activeElement !== lowInput)) {
+                    lowInput.value = data.low_temp_threshold;
+                }
+            }
+        }
+
+        function refreshKasaState()
+        {
+            fetch("/api/kasa", { cache: "no-store" })
+                .then(function(resp) { return resp.ok ? resp.json() : null; })
+                .then(function(data) { applyKasaStateToUI(data, false); })
+                .catch(function() {});
+        }
+
+        function toggleKasa(desiredEnabled)
+        {
+            var payload = typeof desiredEnabled === "boolean" ? { enabled: desiredEnabled } : {};
+            fetch("/api/kasa/toggle", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+                .then(function(resp) {
+                    if (!resp.ok) { throw new Error("Chyba serveru"); }
+                    return resp.json();
+                })
+                .then(function(data) {
+                    applyKasaStateToUI(data, false);
+                    setKasaFeedback(
+                        data.enabled ? "Automatické ovládání Kasa aktivováno." : "Automatické ovládání Kasa deaktivováno.",
+                        false
+                    );
+                })
+                .catch(function() {
+                    var toggleInput = document.getElementById("kasa-toggle-input");
+                    if (toggleInput && typeof desiredEnabled === "boolean") {
+                        toggleInput.checked = !desiredEnabled;
+                    }
+                    setKasaFeedback("Nepodařilo se změnit stav ovládání Kasa.", true);
+                });
+        }
+
+        function saveKasaThresholds()
+        {
+            var highInput = document.getElementById("kasa-high-input");
+            var lowInput = document.getElementById("kasa-low-input");
+            var highVal = parseFloat(String(highInput.value).replace(",", "."));
+            var lowVal = parseFloat(String(lowInput.value).replace(",", "."));
+
+            if (isNaN(highVal) || isNaN(lowVal)) {
+                setKasaFeedback("Zadejte platné číselné hodnoty teplot.", true);
+                return;
+            }
+            if (lowVal >= highVal) {
+                setKasaFeedback("Spodní prahová teplota musí být menší než horní.", true);
+                return;
+            }
+
+            fetch("/api/kasa/thresholds", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    high_temp_threshold: highVal,
+                    low_temp_threshold: lowVal
+                })
+            })
+                .then(function(resp) {
+                    return resp.json().then(function(body) {
+                        return { ok: resp.ok, body: body };
+                    });
+                })
+                .then(function(res) {
+                    if (!res.ok) {
+                        setKasaFeedback((res.body && res.body.error) || "Chyba uložení.", true);
+                        return;
+                    }
+                    applyKasaStateToUI(res.body, true);
+                    setKasaFeedback(
+                        "Uloženo (" + res.body.high_temp_threshold + " °C / " + res.body.low_temp_threshold + " °C).",
+                        false
+                    );
+                })
+                .catch(function() {
+                    setKasaFeedback("Nepodařilo se uložit prahové teploty.", true);
+                });
         }
 
         var alarmed = false;
