@@ -1,0 +1,9 @@
+# Python závislosti projektu Kotel (Raspberry Pi OS Lite Trixie / Python 3.13+)
+# Na Raspberry Pi OS Lite Trixie doporučujeme nejdříve nainstalovat systémové
+# balíčky přes APT (python3-rpi-lgpio, python3-flask, python3-cryptography,
+# python3-aiohttp, python3-venv) a vytvořit venv s --system-site-packages
+# (viz setup_trixie.sh), aby se na Pi Zero nekompilovala cryptography v Rustu.
+
+Flask>=3.0
+schedule>=1.2
+python-kasa>=0.7.0

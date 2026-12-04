@@ -1,5 +1,13 @@
-cd /home/pi/ChytryKotel/
-python3 Main.py
-echo "Ending!"
-exit
+#!/usr/bin/env bash
+set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
+    PYTHON_BIN="$SCRIPT_DIR/.venv/bin/python"
+else
+    PYTHON_BIN="$(command -v python3)"
+fi
+
+exec "$PYTHON_BIN" -u "$SCRIPT_DIR/Main.py"

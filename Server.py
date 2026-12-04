@@ -2,9 +2,15 @@ from flask import Flask, redirect, render_template, url_for
 import multiprocessing
 import os
 import subprocess
+import sys
 #from Temperature import TemperatureSensor
 
-app = Flask('Kotel server')
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+app = Flask(
+    'Kotel server',
+    template_folder=os.path.join(_BASE_DIR, 'templates'),
+    static_folder=os.path.join(_BASE_DIR, 'static'),
+)
 
 sensor = None
 server_history = None  # Sdílená historie
@@ -42,21 +48,46 @@ def maxTemp():
 def avgTemp():
     return str(server_averageTemp.value)
     
+def _schedule_power_action(action):
+    """Naplánuje restart nebo vypnutí za 1 s přes systemd (kompatibilní s Raspberry Pi OS Trixie)."""
+    if not sys.platform.startswith("linux"):
+        print(f"[SERVER] Simulace akce napájení ({action}) mimo Linux.")
+        return
+
+    use_sudo = hasattr(os, "geteuid") and os.geteuid() != 0
+    prefix = "sudo -n " if use_sudo else ""
+    if action == "reboot":
+        cmd = f"sleep 1 && ({prefix}systemctl reboot || {prefix}reboot)"
+    else:
+        cmd = f"sleep 1 && ({prefix}systemctl poweroff || {prefix}shutdown -h now)"
+    subprocess.Popen(["/bin/sh", "-c", cmd], start_new_session=True)
+
+
 @app.route("/reboot")
 def reboot_server():
-    os.system(' (sleep 1 && reboot) & ')
+    _schedule_power_action("reboot")
     return render_template('reboot.html')
 
 @app.route("/update")
 def update():
-    VystupUpdate = subprocess.check_output("sudo git pull", shell=True, text=True)
-    return render_template('update.html', output=VystupUpdate)
-    #return f"{VystupUpdate}</pre><br><br><a href='/'>Zpět</a> <a href='/reboot'>Reboot</a>"
-    
+    try:
+        result = subprocess.run(
+            ["git", "-c", f"safe.directory={_BASE_DIR}", "pull"],
+            cwd=_BASE_DIR,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        output = (result.stdout or "") + (result.stderr or "")
+        if not output.strip():
+            output = f"git pull skončil s kódem {result.returncode}"
+    except Exception as exc:
+        output = f"Chyba aktualizace: {exc}"
+    return render_template('update.html', output=output)
+
 @app.route("/shutdown")
 def shutdown_server():
-    os.system('(sleep 1 && shutdown now &)')
-    
+    _schedule_power_action("poweroff")
     return redirect("/")
 
 def run(tmp_sensor, ip, history, max_temp, averageTemp, temp_warn=85):
@@ -67,7 +98,8 @@ def run(tmp_sensor, ip, history, max_temp, averageTemp, temp_warn=85):
     server_averageTemp = averageTemp
     server_temp_warn = temp_warn
 
-    app.run(host='0.0.0.0', port=80, debug=False)
+    port = int(os.environ.get("KOTEL_PORT", 80))
+    app.run(host='0.0.0.0', port=port, debug=False, use_reloader=False)
 
 def run_async(sensor, ip, history, max_temp, averageTemp, temp_warn=85):
     p = multiprocessing.Process(target=run, args=(sensor, ip, history, max_temp, averageTemp, temp_warn))
@@ -82,9 +114,9 @@ def remote_worker(sensor, url, key):
         try:
             current_temp = sensor.get_temperature()
             if current_temp is not None:
-                requests.post(url, auth=('rpi-controll', key), data={'temp': current_temp})
-        except:
-            print("[REMOTE WORKER]: Data upload failed!")
+                requests.post(url, auth=('rpi-controll', key), data={'temp': current_temp}, timeout=5)
+        except Exception as exc:
+            print(f"[REMOTE WORKER]: Data upload failed: {exc}")
         time.sleep(delay)
 
 def run_remote(sensor, url, key):

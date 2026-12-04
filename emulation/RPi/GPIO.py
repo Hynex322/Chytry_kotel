@@ -11,8 +11,22 @@ PUD_DOWN = "pull down"
 mode = None
 
 
-def setmode(mode):
-    mode = mode
+def setwarnings(flag):
+    pass
+
+
+def getmode():
+    return mode
+
+
+def setmode(new_mode):
+    global mode
+    mode = new_mode
+
+
+def cleanup():
+    global mode
+    mode = None
 
 def setup(pin, how, pull_up_down=None):
     print("Pin", pin, "setup as", how)

@@ -1,5 +1,4 @@
 import RPi.GPIO as IO
-IO.setmode(IO.BCM)
 
 
 class Button:
@@ -11,6 +10,10 @@ class Button:
         self.setup()
 
     def setup(self):
+        if hasattr(IO, "setwarnings"):
+            IO.setwarnings(False)
+        if not hasattr(IO, "getmode") or IO.getmode() != IO.BCM:
+            IO.setmode(IO.BCM)
         IO.setup(self.pin_in, IO.IN, pull_up_down=IO.PUD_DOWN)
         IO.setup(self.pin_out, IO.OUT)
         IO.output(self.pin_out, True)

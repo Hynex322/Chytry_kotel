@@ -1,5 +1,4 @@
 import RPi.GPIO as IO
-IO.setmode(IO.BCM)
 
 
 class LedBar:
@@ -11,6 +10,10 @@ class LedBar:
         self.setmodes()
 
     def setmodes(self):
+        if hasattr(IO, "setwarnings"):
+            IO.setwarnings(False)
+        if not hasattr(IO, "getmode") or IO.getmode() != IO.BCM:
+            IO.setmode(IO.BCM)
         for pin in self.pins:
             IO.setup(pin, IO.OUT)
 

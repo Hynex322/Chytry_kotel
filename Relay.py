@@ -1,10 +1,13 @@
 import RPi.GPIO as IO
-IO.setmode(IO.BCM)
 
 
 class Relay:
 
     def __init__(self, main_pin):
+        if hasattr(IO, "setwarnings"):
+            IO.setwarnings(False)
+        if not hasattr(IO, "getmode") or IO.getmode() != IO.BCM:
+            IO.setmode(IO.BCM)
         self.pin = main_pin
         self.state = False
         IO.setup(main_pin, IO.OUT)

@@ -41,14 +41,15 @@
 
 
         function pingAndRedirect() {
-            fetch("http://192.168.1.112",
-        { mode: 'no-cors' }) // Pošle požadavek bez kontroly CORS
-                    .then(() => {
-                                window.location.href = "/"; // Přesměrování při odpovědi
-                                })
-                    .catch(() => {
-                             console.log("IP není dostupná.");
-                                 });
+            fetch("/", { cache: "no-store" })
+                .then((resp) => {
+                    if (resp.ok) {
+                        window.location.href = "/";
+                    }
+                })
+                .catch(() => {
+                    console.log("Server ještě není dostupný.");
+                });
         }
         setTimeout(() => {         
             setInterval(pingAndRedirect, 1000); // Spustí se každé 1 sekundy

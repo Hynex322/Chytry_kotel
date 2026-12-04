@@ -1,16 +1,22 @@
-from pickle import FALSE
-import time
-import schedule, sched
-from Temperature import TemperatureSensor
-from Relay import Relay
 import os
-from LedBar import LedBar
-from Button import Button
-import Server
-from Pin import Pin
-from multiprocessing import Array,Manager
-
+import sched
+import signal
+import subprocess
+import sys
 import threading
+import time
+from multiprocessing import Manager
+
+import RPi.GPIO as GPIO
+import schedule
+
+from Button import Button
+from KasaControl import KasaThermostatController
+from LedBar import LedBar
+from Pin import Pin
+from Relay import Relay
+import Server
+from Temperature import TemperatureSensor
 
 # config
 check_delay = 30  # delay between temp checks
@@ -27,6 +33,13 @@ PERIODhISTORY = 120 # ve vterinach, vzdalenost zaznamu
 TEPLOTA_ROZTOPENO = 50 #°C #Hranice od kdy se aktivuje automatickemu vypnuti
 LIMIT_VYPNUTI = 30     #°C #Hranice automatickeho vypnuti
 SPODNI_ALARM_LIMIT= 45 #°C #Spodni hranice od kdy prestane hlasit FALLaLARM
+
+# Kasa KH100 / KE100 config (přihlašovací údaje se načítají ze souboru mimo Git)
+KASA_HIGH_TEMP = 80    # °C - při překročení se na hlavicích nastaví KASA_TARGET_HIGH
+KASA_LOW_TEMP = 70     # °C - při poklesu pod tuto hodnotu se nastaví KASA_TARGET_LOW
+KASA_TARGET_HIGH = 30  # °C
+KASA_TARGET_LOW = 5    # °C
+KASA_CONFIG_PATH = None  # None = automatické hledání (/etc/kotel/kasa_config.json, ../kasa_config.json, ...)
 
 main_tmp_sensor = '28-00000a10a10f'
 
@@ -49,40 +62,148 @@ yellowLed = None
 siren_ontime = 0
 bar = None
 siren_stop_btn = None
+kasa_controller = None
+server_process = None
 history_60 = []  # list pro vypocet prumeru za 60 minut
 manager = None
 maxTemp = None
 averageTemp = None
 history = None
 sos_omezeni_counter = False
+_stop_event = threading.Event()
 
 
-def init_system():
-    global tmp_sensor, sirena, yellowLed, bar, siren_stop_btn
+def _enable_w1_modules():
+    """Na Linuxu zkusí zavést moduly 1-Wire, pokud nejsou načtené přes dtoverlay."""
+    if not sys.platform.startswith("linux"):
+        return
+
+    prefix = [] if (hasattr(os, "geteuid") and os.geteuid() == 0) else ["sudo", "-n"]
+    modules = (
+        ("w1-gpio", "/sys/module/w1_gpio"),
+        ("w1-therm", "/sys/module/w1_therm"),
+    )
+    for mod_name, sys_path in modules:
+        if not os.path.isdir(sys_path):
+            try:
+                subprocess.run(prefix + ["modprobe", mod_name], check=False)
+            except OSError as exc:
+                print(f"[warn] Nepodařilo se spustit modprobe {mod_name}: {exc}")
+
+
+def _run_power_action(action):
+    """Spustí vypnutí nebo restart přes systemd (s fallbackem na shutdown/reboot)."""
+    if not sys.platform.startswith("linux"):
+        print(f"[log] Simulace akce napájení ({action}) mimo Linux.")
+        return
+
+    prefix = [] if (hasattr(os, "geteuid") and os.geteuid() == 0) else ["sudo", "-n"]
+    if action == "poweroff":
+        candidates = (["systemctl", "poweroff"], ["shutdown", "-h", "now"])
+    else:
+        candidates = (["systemctl", "reboot"], ["reboot"])
+
+    for cmd in candidates:
+        try:
+            res = subprocess.run(prefix + cmd, check=False)
+            if res.returncode == 0:
+                return
+        except OSError:
+            continue
+
+
+def init_shared_state():
+    """Inicializuje sdílený stav a objekty bez otevření GPIO a bez spuštění vláken."""
+    global tmp_sensor, kasa_controller
     global manager, maxTemp, averageTemp, history
 
-    # gpio w1 init
-    os.system('sudo modprobe w1-gpio')
-    os.system('sudo modprobe w1-therm')
+    _enable_w1_modules()
 
-    # secondary init
     tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
-    sirena = Pin(siren_pin)  # siren_relay = Relay(siren_pin)
-    yellowLed = Pin(yellowLed_pin)
-    bar = LedBar(bar_pins, temp_bounds)
-    siren_stop_btn = Button(17, 27)
+    kasa_controller = KasaThermostatController(
+        config_path=KASA_CONFIG_PATH,
+        high_temp_threshold=KASA_HIGH_TEMP,
+        low_temp_threshold=KASA_LOW_TEMP,
+        high_target_temp=KASA_TARGET_HIGH,
+        low_target_temp=KASA_TARGET_LOW,
+        start_worker=False,
+    )
 
-    # Vytvoříme Manager pro sdílenou paměť
+    # Vytvoříme Manager pro sdílenou paměť (před spuštěním vláken i před otevřením GPIO)
     manager = Manager()
     maxTemp = manager.Value('d', 0)  # 'd' znamená double (desetinné číslo)
     averageTemp = manager.Value('d', 0)
     history = manager.list()
 
+    # definice jak casto se spusti ulozeni prumerne teploty
+    schedule.clear()
+    schedule.every().minute.do(PrumerTeploty)
+
+
+def init_gpio():
+    """Inicializuje GPIO piny až po forku webového serveru (prevence 'GPIO busy' v rpi-lgpio)."""
+    global sirena, yellowLed, bar, siren_stop_btn
+
+    sirena = Pin(siren_pin)  # siren_relay = Relay(siren_pin)
+    yellowLed = Pin(yellowLed_pin)
+    bar = LedBar(bar_pins, temp_bounds)
+    siren_stop_btn = Button(17, 27)
+
     # turn off the relay
     Pin(26).low()
 
-    # definice jak casto se spusti ulozeni prumerne teploty
-    schedule.every().minute.do(PrumerTeploty)
+
+def init_system(start_kasa_worker=True):
+    """Kompletní inicializace systému (zachováno pro zpětnou kompatibilitu)."""
+    init_shared_state()
+    init_gpio()
+    if start_kasa_worker and kasa_controller is not None:
+        kasa_controller.start()
+
+
+def cleanup_system():
+    """Bezpečně ukončí vlákna, webový server a uvolní GPIO linky pro lgpio/rpi-lgpio."""
+    global server_process, manager
+
+    _stop_event.set()
+
+    if kasa_controller is not None:
+        try:
+            kasa_controller.stop()
+        except Exception:
+            pass
+
+    for fn in (
+        lambda: sirena.low() if sirena is not None else None,
+        lambda: yellowLed.low() if yellowLed is not None else None,
+        lambda: bar.off() if bar is not None else None,
+    ):
+        try:
+            fn()
+        except Exception:
+            pass
+
+    if server_process is not None:
+        try:
+            if server_process.is_alive():
+                server_process.terminate()
+                server_process.join(timeout=3)
+        except Exception:
+            pass
+        server_process = None
+
+    if manager is not None:
+        try:
+            manager.shutdown()
+        except Exception:
+            pass
+        manager = None
+
+    if hasattr(GPIO, "cleanup"):
+        try:
+            GPIO.cleanup()
+        except Exception:
+            pass
 
 # functions definition
 def Start_alarm():
@@ -98,13 +219,21 @@ def Stop_alarm():
     
 def ShutDown():
     print("[log]", "Shutting down")
-    bar.snake(1, 3)
-    os.system('shutdown now')
+    if kasa_controller is not None:
+        kasa_controller.stop()
+    if bar is not None:
+        bar.snake(1, 3)
+    cleanup_system()
+    _run_power_action("poweroff")
     
 def Reboot():
     print("[log]", "Rebooting")
-    bar.snake(.3, 5)
-    os.system('reboot')
+    if kasa_controller is not None:
+        kasa_controller.stop()
+    if bar is not None:
+        bar.snake(.3, 5)
+    cleanup_system()
+    _run_power_action("reboot")
 
 def Decline_alert():
     sirena.high() #siren_relay.on()
@@ -201,12 +330,14 @@ def main():
     odpocet = 0
     roztopen_kotel = False
    
-    while True:
+    while not _stop_event.is_set():
         temperature = tmp_sensor.get_temperature()
         #print("[teplota]", temperature)
         schedule.run_pending()  # Zkontroluje, zda je čas na spuštění úlohy
 
         if temperature is not None:
+            if kasa_controller is not None:
+                kasa_controller.update_for_temperature(temperature)
             if temperature >= temp_warn:
                 Start_alarm()
             else:
@@ -235,6 +366,8 @@ def main():
             print("[error] Čtení teploty selhalo, přeskakuji vyhodnocení pro tento cyklus.")
          
         for _ in range(int(check_delay / .1)):
+            if _stop_event.is_set():
+                return
             if siren_stop_btn.get():
                 if siren_ontime < time.time():
                     print("[log]", "Alarm was paused")
@@ -243,18 +376,22 @@ def main():
                 pressed_for += 1
                 if pressed_for >= press_for_turnoff:
                     ShutDown()
+                    return
             else:
                 pressed_for = 0
             if temperature is not None and temperature < temp_bounds[0]:
                 if blik_i > 60:
                     blik_i = 0
                     bar.light(0)
-                    time.sleep(0.5)
+                    if _stop_event.wait(0.5):
+                        bar.off()
+                        return
                     bar.off()
                 else:
                     blik_i += 1
                     
-            time.sleep(.1)
+            if _stop_event.wait(.1):
+                return
 
         if temperature is None:
             continue
@@ -274,27 +411,54 @@ def main():
     
         if KontrolaVypnuti(history, 6, roztopen_kotel):
             print("vypinam kotel")
-            time.sleep(220.0) #zpozdeni kdyby se nekde stala chyba
+            if _stop_event.wait(220.0):  # zpozdeni kdyby se nekde stala chyba
+                return
             ShutDown()
-         
+            return
+
+
+def _handle_stop_signal(signum, _frame):
+    print(f"[log] Přijat signál {signum}, ukončuji kotel...")
+    _stop_event.set()
+
 
 # program start
 if __name__ == '__main__':
-    init_system()
-    bar.snake(0.5, 5)  # start!
-    print("Test sirény")
-    sirena.high() #siren_relay.on()
-    time.sleep(0.25)
-    sirena.low() #siren_relay.off()
-    time.sleep(0.5)
-    sirena.high() #siren_relay.on()
-    time.sleep(0.25)
-    sirena.low() #siren_relay.off()
-    print("Konec testu sirény")
-    Server.run_async(tmp_sensor, ip, history, maxTemp, averageTemp, temp_warn)
-    # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
-    # Spustíme plánovač v samostatném vlákně
-    scheduler_thread = threading.Thread(target=run_scheduler, daemon=True)
-    scheduler_thread.start()
-    main()
+    signal.signal(signal.SIGINT, _handle_stop_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_stop_signal)
+
+    try:
+        # 1. Inicializace sdílené paměti a senzoru (jednovláknově, bez otevřených GPIO linek)
+        init_shared_state()
+
+        # 2. Spuštění webového serveru PŘED otevřením GPIO a PŘED spuštěním vláken
+        #    (na Python 3.13 + rpi-lgpio zabraňuje varování/deadlocku při fork() i chybě 'GPIO busy')
+        server_process = Server.run_async(tmp_sensor, ip, history, maxTemp, averageTemp, temp_warn)
+        # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
+
+        # 3. Inicializace GPIO a startovní test
+        init_gpio()
+        bar.snake(0.5, 5)  # start!
+        print("Test sirény")
+        sirena.high()  # siren_relay.on()
+        time.sleep(0.25)
+        sirena.low()  # siren_relay.off()
+        time.sleep(0.5)
+        sirena.high()  # siren_relay.on()
+        time.sleep(0.25)
+        sirena.low()  # siren_relay.off()
+        print("Konec testu sirény")
+
+        # 4. Spuštění vláken na pozadí až po forku
+        if kasa_controller is not None:
+            kasa_controller.start()
+        scheduler_thread = threading.Thread(target=run_scheduler, daemon=True)
+        scheduler_thread.start()
+
+        main()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cleanup_system()
 

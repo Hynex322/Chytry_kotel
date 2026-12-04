@@ -1,0 +1,20 @@
+[Unit]
+Description=Chytry Kotel - hlidani teploty a rizeni hlavic Kasa KE100
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kotel
+ExecStart=/opt/kotel/kotel.sh
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+Environment=PYTHONUNBUFFERED=1
+# Volitelne: pokud chcete jinou cestu ke konfiguraci Kasa nebo jiny HTTP port:
+# Environment=KASA_CONFIG_PATH=/etc/kotel/kasa_config.json
+# Environment=KOTEL_PORT=80
+
+[Install]
+WantedBy=multi-user.target

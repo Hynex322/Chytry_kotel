@@ -8,3 +8,9 @@ __pycache__/Relay.cpython-310.pyc
 __pycache__/Server.cpython-310.pyc
 __pycache__/Temperature.cpython-310.pyc
 RPi/__pycache__/GPIO.cpython-310.pyc
+kasa_config.json
+*.secret
+.env
+__pycache__/
+RPi/__pycache__/
+.venv/
