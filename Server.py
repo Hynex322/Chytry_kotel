@@ -5,9 +5,13 @@ import subprocess
 import sys
 
 from KasaControl import (
+    DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD,
     DEFAULT_HIGH_TEMP_THRESHOLD,
+    DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD,
     DEFAULT_LOW_TEMP_THRESHOLD,
+    TOGGLEABLE_THERMOSTATS,
     load_kasa_settings,
+    normalize_device_switches,
     save_kasa_settings,
 )
 
@@ -32,13 +36,18 @@ def _ensure_kasa_state():
     if server_kasa_state is None:
         settings, _ = load_kasa_settings(
             settings_path=server_kasa_settings_path,
-            default_high=DEFAULT_HIGH_TEMP_THRESHOLD,
             default_low=DEFAULT_LOW_TEMP_THRESHOLD,
+            default_low_middle=DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD,
+            default_high_middle=DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD,
+            default_high=DEFAULT_HIGH_TEMP_THRESHOLD,
         )
         server_kasa_state = {
             "enabled": True,
-            "high_temp_threshold": settings["high_temp_threshold"],
             "low_temp_threshold": settings["low_temp_threshold"],
+            "low_middle_temp_threshold": settings["low_middle_temp_threshold"],
+            "high_middle_temp_threshold": settings["high_middle_temp_threshold"],
+            "high_temp_threshold": settings["high_temp_threshold"],
+            "device_switches": dict(settings["device_switches"]),
         }
     return server_kasa_state
 
@@ -47,8 +56,15 @@ def _kasa_state_payload():
     state = _ensure_kasa_state()
     return {
         "enabled": bool(state.get("enabled", True)),
-        "high_temp_threshold": float(state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD)),
         "low_temp_threshold": float(state.get("low_temp_threshold", DEFAULT_LOW_TEMP_THRESHOLD)),
+        "low_middle_temp_threshold": float(
+            state.get("low_middle_temp_threshold", DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD)
+        ),
+        "high_middle_temp_threshold": float(
+            state.get("high_middle_temp_threshold", DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD)
+        ),
+        "high_temp_threshold": float(state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD)),
+        "device_switches": normalize_device_switches(state.get("device_switches")),
     }
 
 
@@ -67,8 +83,12 @@ def index():
         server_averageTemp=server_averageTemp.value,  # Čtení sdílené proměnné
         temp_warn=server_temp_warn,
         kasa_enabled=kasa_payload["enabled"],
-        kasa_high_temp=kasa_payload["high_temp_threshold"],
         kasa_low_temp=kasa_payload["low_temp_threshold"],
+        kasa_low_middle_temp=kasa_payload["low_middle_temp_threshold"],
+        kasa_high_middle_temp=kasa_payload["high_middle_temp_threshold"],
+        kasa_high_temp=kasa_payload["high_temp_threshold"],
+        kasa_device_switches=kasa_payload["device_switches"],
+        kasa_toggleable_thermostats=list(TOGGLEABLE_THERMOSTATS),
     )
 
 
@@ -95,13 +115,18 @@ def api_kasa_thresholds():
     if not isinstance(data, dict):
         data = request.form
 
-    high_raw = data.get("high_temp_threshold", data.get("high"))
     low_raw = data.get("low_temp_threshold", data.get("low"))
+    low_mid_raw = data.get("low_middle_temp_threshold", data.get("low_middle"))
+    high_mid_raw = data.get("high_middle_temp_threshold", data.get("high_middle"))
+    high_raw = data.get("high_temp_threshold", data.get("high"))
 
     try:
         saved, _ = save_kasa_settings(
-            high_raw,
             low_raw,
+            low_mid_raw,
+            high_mid_raw,
+            high_raw,
+            device_switches=state.get("device_switches"),
             settings_path=server_kasa_settings_path,
         )
     except ValueError as exc:
@@ -109,8 +134,54 @@ def api_kasa_thresholds():
     except OSError as exc:
         return jsonify({"error": f"Nepodařilo se uložit konfiguraci: {exc}"}), 500
 
-    state["high_temp_threshold"] = saved["high_temp_threshold"]
     state["low_temp_threshold"] = saved["low_temp_threshold"]
+    state["low_middle_temp_threshold"] = saved["low_middle_temp_threshold"]
+    state["high_middle_temp_threshold"] = saved["high_middle_temp_threshold"]
+    state["high_temp_threshold"] = saved["high_temp_threshold"]
+    return jsonify(_kasa_state_payload())
+
+
+@app.route("/api/kasa/device-toggle", methods=["POST"])
+def api_kasa_device_toggle():
+    state = _ensure_kasa_state()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form
+
+    alias_raw = str(data.get("alias") or "").strip()
+    canonical = None
+    for name in TOGGLEABLE_THERMOSTATS:
+        if name.strip().lower() == alias_raw.lower():
+            canonical = name
+            break
+
+    if canonical is None:
+        return jsonify({"error": f"Neznámá nebo nepřepínatelná hlavice: '{alias_raw}'"}), 400
+
+    switches = normalize_device_switches(state.get("device_switches"))
+    if "enabled" in data:
+        val = data["enabled"]
+        if isinstance(val, str):
+            switches[canonical] = val.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            switches[canonical] = bool(val)
+    else:
+        switches[canonical] = not switches[canonical]
+
+    try:
+        saved, _ = save_kasa_settings(
+            state.get("low_temp_threshold", DEFAULT_LOW_TEMP_THRESHOLD),
+            state.get("low_middle_temp_threshold", DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD),
+            state.get("high_middle_temp_threshold", DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD),
+            state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD),
+            device_switches=switches,
+            settings_path=server_kasa_settings_path,
+        )
+    except (ValueError, OSError) as exc:
+        return jsonify({"error": f"Nepodařilo se uložit stav hlavice: {exc}"}), 500
+
+    # Přiřazení nového dictu zajistí propagaci přes multiprocessing.Manager.dict
+    state["device_switches"] = dict(saved["device_switches"])
     return jsonify(_kasa_state_payload())
 
 

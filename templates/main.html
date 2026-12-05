@@ -286,10 +286,9 @@
                 color: #ff7b7b;
             }
             .kasa-thresholds {
-                display: flex;
-                justify-content: center;
-                gap: 14px;
-                flex-wrap: wrap;
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 10px 12px;
                 margin-bottom: 12px;
             }
             .kasa-field {
@@ -297,10 +296,11 @@
                 flex-direction: column;
                 align-items: center;
                 gap: 4px;
-                font-size: 14px;
+                font-size: 13px;
             }
             .kasa-field input {
-                width: 110px;
+                width: 100%;
+                max-width: 130px;
                 padding: 6px 8px;
                 border-radius: 6px;
                 border: 1px solid #222;
@@ -321,6 +321,51 @@
             }
             .kasa-save-btn:hover {
                 background-color: #007ea8;
+            }
+            .kasa-devices {
+                margin-top: 16px;
+                padding-top: 12px;
+                border-top: 1px solid #666;
+                text-align: left;
+            }
+            .kasa-devices h3 {
+                margin: 0 0 4px 0;
+                font-size: 15px;
+                text-align: center;
+            }
+            .kasa-devices-note {
+                margin: 0 0 10px 0;
+                font-size: 12px;
+                color: #ccc;
+                text-align: center;
+            }
+            .kasa-device-row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                padding: 7px 10px;
+                margin-bottom: 6px;
+                background-color: #3b3b3b;
+                border-radius: 8px;
+            }
+            .kasa-device-name {
+                font-size: 14px;
+                font-weight: 500;
+                word-break: break-word;
+            }
+            .kasa-switch.kasa-switch-sm {
+                width: 48px;
+                height: 26px;
+            }
+            .kasa-switch.kasa-switch-sm .kasa-slider:before {
+                height: 20px;
+                width: 20px;
+                left: 3px;
+                bottom: 3px;
+            }
+            .kasa-switch.kasa-switch-sm input:checked + .kasa-slider:before {
+                transform: translateX(22px);
             }
             .kasa-feedback {
                 margin-top: 8px;
@@ -427,30 +472,70 @@
                     </span>
                 </div>
                 <div class="kasa-thresholds">
-                    <label class="kasa-field" for="kasa-high-input">
-                        Horní práh (otevřít na 30 °C)
-                        <input
-                            id="kasa-high-input"
-                            type="number"
-                            step="0.5"
-                            min="1"
-                            max="120"
-                            value="{{ kasa_high_temp|default(80.0) }}">
-                    </label>
                     <label class="kasa-field" for="kasa-low-input">
-                        Spodní práh (zavřít na 5 °C)
+                        LOW (vypnutí hlavic)
                         <input
                             id="kasa-low-input"
                             type="number"
                             step="0.5"
                             min="0"
+                            max="117"
+                            value="{{ kasa_low_temp|default(50.0) }}">
+                    </label>
+                    <label class="kasa-field" for="kasa-low-middle-input">
+                        LOW MIDDLE
+                        <input
+                            id="kasa-low-middle-input"
+                            type="number"
+                            step="0.5"
+                            min="0.5"
+                            max="118"
+                            value="{{ kasa_low_middle_temp|default(60.0) }}">
+                    </label>
+                    <label class="kasa-field" for="kasa-high-middle-input">
+                        HIGH MIDDLE
+                        <input
+                            id="kasa-high-middle-input"
+                            type="number"
+                            step="0.5"
+                            min="1"
                             max="119"
-                            value="{{ kasa_low_temp|default(70.0) }}">
+                            value="{{ kasa_high_middle_temp|default(70.0) }}">
+                    </label>
+                    <label class="kasa-field" for="kasa-high-input">
+                        HIGH (vše na 30 °C)
+                        <input
+                            id="kasa-high-input"
+                            type="number"
+                            step="0.5"
+                            min="1.5"
+                            max="120"
+                            value="{{ kasa_high_temp|default(80.0) }}">
                     </label>
                 </div>
                 <button type="button" id="kasa-save-btn" class="kasa-save-btn" onclick="saveKasaThresholds()">
                     Uložit prahy
                 </button>
+                <div class="kasa-devices" id="kasa-devices">
+                    <h3>Jednotlivé hlavice</h3>
+                    <p class="kasa-devices-note">Vypnuté hlavice se neovládají, dokud teplota nepřesáhne HIGH.</p>
+                    {% set dev_switches = kasa_device_switches|default({}) %}
+                    {% for alias in kasa_toggleable_thermostats|default(['Termostat u Kuby', 'Termostat koupelna patro', 'Term.pracovna', 'Hynkův pokoj']) %}
+                    {% set is_dev_on = dev_switches.get(alias, true) %}
+                    <div class="kasa-device-row">
+                        <span class="kasa-device-name">{{ alias }}</span>
+                        <label class="kasa-switch kasa-switch-sm" title="Zapnout / vypnout řízení hlavice {{ alias }}">
+                            <input
+                                type="checkbox"
+                                class="kasa-device-toggle"
+                                data-alias="{{ alias }}"
+                                {{ 'checked' if is_dev_on else '' }}
+                                onchange="toggleKasaDevice(this)">
+                            <span class="kasa-slider"></span>
+                        </label>
+                    </div>
+                    {% endfor %}
+                </div>
                 <div id="kasa-feedback" class="kasa-feedback"></div>
             </div>
 
@@ -528,16 +613,29 @@
                     toggleStatus.className = "kasa-switch-status " + (data.enabled ? "kasa-on" : "kasa-off");
                 }
             }
-            if (typeof data.high_temp_threshold === "number") {
-                var highInput = document.getElementById("kasa-high-input");
-                if (highInput && (forceInputs || document.activeElement !== highInput)) {
-                    highInput.value = data.high_temp_threshold;
+            var inputMap = [
+                ["kasa-low-input", data.low_temp_threshold],
+                ["kasa-low-middle-input", data.low_middle_temp_threshold],
+                ["kasa-high-middle-input", data.high_middle_temp_threshold],
+                ["kasa-high-input", data.high_temp_threshold]
+            ];
+            for (var i = 0; i < inputMap.length; i++) {
+                var val = inputMap[i][1];
+                if (typeof val === "number") {
+                    var el = document.getElementById(inputMap[i][0]);
+                    if (el && (forceInputs || document.activeElement !== el)) {
+                        el.value = val;
+                    }
                 }
             }
-            if (typeof data.low_temp_threshold === "number") {
-                var lowInput = document.getElementById("kasa-low-input");
-                if (lowInput && (forceInputs || document.activeElement !== lowInput)) {
-                    lowInput.value = data.low_temp_threshold;
+            if (data.device_switches && typeof data.device_switches === "object") {
+                var deviceInputs = document.querySelectorAll(".kasa-device-toggle");
+                for (var j = 0; j < deviceInputs.length; j++) {
+                    var cb = deviceInputs[j];
+                    var alias = cb.getAttribute("data-alias");
+                    if (alias && typeof data.device_switches[alias] === "boolean") {
+                        cb.checked = data.device_switches[alias];
+                    }
                 }
             }
         }
@@ -578,19 +676,54 @@
                 });
         }
 
+        function toggleKasaDevice(checkbox)
+        {
+            var alias = checkbox.getAttribute("data-alias");
+            var desiredEnabled = !!checkbox.checked;
+            fetch("/api/kasa/device-toggle", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    alias: alias,
+                    enabled: desiredEnabled
+                })
+            })
+                .then(function(resp) {
+                    return resp.json().then(function(body) {
+                        return { ok: resp.ok, body: body };
+                    });
+                })
+                .then(function(res) {
+                    if (!res.ok) {
+                        checkbox.checked = !desiredEnabled;
+                        setKasaFeedback((res.body && res.body.error) || "Chyba změny stavu hlavice.", true);
+                        return;
+                    }
+                    applyKasaStateToUI(res.body, false);
+                    setKasaFeedback(
+                        alias + (desiredEnabled ? ": zapnuto." : ": vypnuto (do překročení HIGH)."),
+                        false
+                    );
+                })
+                .catch(function() {
+                    checkbox.checked = !desiredEnabled;
+                    setKasaFeedback("Nepodařilo se změnit stav hlavice " + alias + ".", true);
+                });
+        }
+
         function saveKasaThresholds()
         {
-            var highInput = document.getElementById("kasa-high-input");
-            var lowInput = document.getElementById("kasa-low-input");
-            var highVal = parseFloat(String(highInput.value).replace(",", "."));
-            var lowVal = parseFloat(String(lowInput.value).replace(",", "."));
+            var lowVal = parseFloat(String(document.getElementById("kasa-low-input").value).replace(",", "."));
+            var lowMidVal = parseFloat(String(document.getElementById("kasa-low-middle-input").value).replace(",", "."));
+            var highMidVal = parseFloat(String(document.getElementById("kasa-high-middle-input").value).replace(",", "."));
+            var highVal = parseFloat(String(document.getElementById("kasa-high-input").value).replace(",", "."));
 
-            if (isNaN(highVal) || isNaN(lowVal)) {
-                setKasaFeedback("Zadejte platné číselné hodnoty teplot.", true);
+            if (isNaN(lowVal) || isNaN(lowMidVal) || isNaN(highMidVal) || isNaN(highVal)) {
+                setKasaFeedback("Zadejte platné číselné hodnoty všech 4 prahů.", true);
                 return;
             }
-            if (lowVal >= highVal) {
-                setKasaFeedback("Spodní prahová teplota musí být menší než horní.", true);
+            if (!(lowVal < lowMidVal && lowMidVal < highMidVal && highMidVal < highVal)) {
+                setKasaFeedback("Musí platit: LOW < LOW MIDDLE < HIGH MIDDLE < HIGH.", true);
                 return;
             }
 
@@ -598,8 +731,10 @@
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    high_temp_threshold: highVal,
-                    low_temp_threshold: lowVal
+                    low_temp_threshold: lowVal,
+                    low_middle_temp_threshold: lowMidVal,
+                    high_middle_temp_threshold: highMidVal,
+                    high_temp_threshold: highVal
                 })
             })
                 .then(function(resp) {
@@ -614,7 +749,10 @@
                     }
                     applyKasaStateToUI(res.body, true);
                     setKasaFeedback(
-                        "Uloženo (" + res.body.high_temp_threshold + " °C / " + res.body.low_temp_threshold + " °C).",
+                        "Uloženo (" + res.body.low_temp_threshold + " / " +
+                        res.body.low_middle_temp_threshold + " / " +
+                        res.body.high_middle_temp_threshold + " / " +
+                        res.body.high_temp_threshold + " °C).",
                         false
                     );
                 })

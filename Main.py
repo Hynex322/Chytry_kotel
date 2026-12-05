@@ -12,10 +12,13 @@ import schedule
 
 from Button import Button
 from KasaControl import (
+    DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD,
     DEFAULT_HIGH_TEMP_THRESHOLD,
+    DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD,
     DEFAULT_LOW_TEMP_THRESHOLD,
     KasaThermostatController,
     load_kasa_settings,
+    normalize_device_switches,
 )
 from LedBar import LedBar
 from Pin import Pin
@@ -43,12 +46,16 @@ LIMIT_VYPNUTI = 30     #°C #Hranice automatickeho vypnuti
 SPODNI_ALARM_LIMIT= 45 #°C #Spodni hranice od kdy prestane hlasit FALLaLARM
 
 # Kasa KH100 / KE100 config (přihlašovací údaje se načítají ze souboru mimo Git)
-KASA_HIGH_TEMP = DEFAULT_HIGH_TEMP_THRESHOLD  # °C - výchozí horní práh (nastaví KASA_TARGET_HIGH)
-KASA_LOW_TEMP = DEFAULT_LOW_TEMP_THRESHOLD    # °C - výchozí spodní práh (nastaví KASA_TARGET_LOW)
+LOW_TEMP_THRESHOLD = DEFAULT_LOW_TEMP_THRESHOLD                  # °C - pod touto hodnotou jsou aktivní hlavice vypnuté
+LOW_MIDDLE_TEMP_THRESHOLD = DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD    # °C - horní hranice zóny 2
+HIGH_MIDDLE_TEMP_THRESHOLD = DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD  # °C - horní hranice zóny 3
+HIGH_TEMP_THRESHOLD = DEFAULT_HIGH_TEMP_THRESHOLD                # °C - nad touto hodnotou se všechny hlavice otevřou na 30 °C
+KASA_HIGH_TEMP = HIGH_TEMP_THRESHOLD
+KASA_LOW_TEMP = LOW_TEMP_THRESHOLD
 KASA_TARGET_HIGH = 30  # °C
 KASA_TARGET_LOW = 5    # °C
 KASA_CONFIG_PATH = None    # None = automatické hledání (/etc/kotel/kasa_config.json, ../kasa_config.json, ...)
-KASA_SETTINGS_PATH = None  # None = kasa_settings.json (uložené teplotní prahy z webu)
+KASA_SETTINGS_PATH = None  # None = kasa_settings.json (uložené teplotní prahy a přepínače hlavic z webu)
 
 main_tmp_sensor = '28-00000a10a10f'
 
@@ -131,19 +138,24 @@ def init_shared_state():
 
     saved_settings, _ = load_kasa_settings(
         settings_path=KASA_SETTINGS_PATH,
-        default_high=KASA_HIGH_TEMP,
-        default_low=KASA_LOW_TEMP,
+        default_low=LOW_TEMP_THRESHOLD,
+        default_low_middle=LOW_MIDDLE_TEMP_THRESHOLD,
+        default_high_middle=HIGH_MIDDLE_TEMP_THRESHOLD,
+        default_high=HIGH_TEMP_THRESHOLD,
     )
 
     tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
     kasa_controller = KasaThermostatController(
         config_path=KASA_CONFIG_PATH,
-        high_temp_threshold=saved_settings["high_temp_threshold"],
         low_temp_threshold=saved_settings["low_temp_threshold"],
+        low_middle_temp_threshold=saved_settings["low_middle_temp_threshold"],
+        high_middle_temp_threshold=saved_settings["high_middle_temp_threshold"],
+        high_temp_threshold=saved_settings["high_temp_threshold"],
         high_target_temp=KASA_TARGET_HIGH,
         low_target_temp=KASA_TARGET_LOW,
         start_worker=False,
         enabled=True,  # Výchozí stav po zapnutí/restartu je vždy ZAPNUTO
+        device_switches=saved_settings["device_switches"],
     )
 
     # Vytvoříme Manager pro sdílenou paměť (před spuštěním vláken i před otevřením GPIO)
@@ -153,8 +165,11 @@ def init_shared_state():
     history = manager.list()
     kasa_state = manager.dict({
         "enabled": True,
-        "high_temp_threshold": saved_settings["high_temp_threshold"],
         "low_temp_threshold": saved_settings["low_temp_threshold"],
+        "low_middle_temp_threshold": saved_settings["low_middle_temp_threshold"],
+        "high_middle_temp_threshold": saved_settings["high_middle_temp_threshold"],
+        "high_temp_threshold": saved_settings["high_temp_threshold"],
+        "device_switches": dict(saved_settings["device_switches"]),
     })
 
     # definice jak casto se spusti ulozeni prumerne teploty
@@ -163,30 +178,37 @@ def init_shared_state():
 
 
 def sync_kasa_state(last_temperature=None):
-    """Synchronizuje přepínač a prahy Kasa změněné přes webové rozhraní do řadiče."""
+    """Synchronizuje hlavní přepínač, 4 prahy a přepínače hlavic Kasa z webu do řadiče."""
     if kasa_controller is None or kasa_state is None:
         return
 
     try:
         enabled = bool(kasa_state.get("enabled", True))
-        high = float(kasa_state.get("high_temp_threshold", kasa_controller.high_temp_threshold))
         low = float(kasa_state.get("low_temp_threshold", kasa_controller.low_temp_threshold))
+        low_mid = float(kasa_state.get("low_middle_temp_threshold", kasa_controller.low_middle_temp_threshold))
+        high_mid = float(kasa_state.get("high_middle_temp_threshold", kasa_controller.high_middle_temp_threshold))
+        high = float(kasa_state.get("high_temp_threshold", kasa_controller.high_temp_threshold))
+        switches = normalize_device_switches(kasa_state.get("device_switches"))
     except Exception:
         return
 
     changed = (
         kasa_controller.enabled != enabled
-        or kasa_controller.high_temp_threshold != high
         or kasa_controller.low_temp_threshold != low
+        or kasa_controller.low_middle_temp_threshold != low_mid
+        or kasa_controller.high_middle_temp_threshold != high_mid
+        or kasa_controller.high_temp_threshold != high
+        or kasa_controller.device_switches != switches
     )
     if not changed:
         return
 
     try:
-        kasa_controller.set_thresholds(high, low)
+        kasa_controller.set_thresholds(low, low_mid, high_mid, high)
     except ValueError as exc:
         print(f"[kasa][warn] Neplatné prahy ze sdíleného stavu: {exc}")
 
+    kasa_controller.set_device_switches(switches)
     kasa_controller.set_enabled(enabled)
 
     if enabled and last_temperature is not None:
