@@ -141,7 +141,9 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertIn('id="kasa-high-middle-input"', html)
                             self.assertIn('id="kasa-high-input"', html)
                             for alias in KasaControl.TOGGLEABLE_THERMOSTATS:
-                                self.assertIn(alias, html)
+                                self.assertIn(f'data-alias="{alias}"', html)
+                            for label in ("Kubův pokoj", "Koupelna patro", "Pracovna", "Hynkův pokoj"):
+                                self.assertIn(f">{label}<", html)
                             self.assertNotIn("Aktuálně nastaveno", html)
 
                             resp_api = client.get("/api/kasa")

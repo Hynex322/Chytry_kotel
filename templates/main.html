@@ -524,15 +524,23 @@
                     <h3>Jednotlivé hlavice</h3>
                     <p class="kasa-devices-note">Vypnuté hlavice se neovládají, dokud teplota nepřesáhne HIGH.</p>
                     {% set dev_switches = kasa_device_switches|default({}) %}
+                    {% set device_labels = {
+                        'Termostat u Kuby': 'Kubův pokoj',
+                        'Termostat koupelna patro': 'Koupelna patro',
+                        'Term.pracovna': 'Pracovna',
+                        'Hynkův pokoj': 'Hynkův pokoj'
+                    } %}
                     {% for alias in kasa_toggleable_thermostats|default(['Termostat u Kuby', 'Termostat koupelna patro', 'Term.pracovna', 'Hynkův pokoj']) %}
                     {% set is_dev_on = dev_switches.get(alias, true) %}
+                    {% set display_name = device_labels.get(alias, alias) %}
                     <div class="kasa-device-row">
-                        <span class="kasa-device-name">{{ alias }}</span>
-                        <label class="kasa-switch kasa-switch-sm" title="Zapnout / vypnout řízení hlavice {{ alias }}">
+                        <span class="kasa-device-name">{{ display_name }}</span>
+                        <label class="kasa-switch kasa-switch-sm" title="Zapnout / vypnout řízení hlavice {{ display_name }}">
                             <input
                                 type="checkbox"
                                 class="kasa-device-toggle"
                                 data-alias="{{ alias }}"
+                                data-label="{{ display_name }}"
                                 {{ 'checked' if is_dev_on else '' }}
                                 onchange="toggleKasaDevice(this)">
                             <span class="kasa-slider"></span>
@@ -712,6 +720,7 @@
         function toggleKasaDevice(checkbox)
         {
             var alias = checkbox.getAttribute("data-alias");
+            var displayName = checkbox.getAttribute("data-label") || alias;
             var desiredEnabled = !!checkbox.checked;
             fetch("/api/kasa/device-toggle", {
                 method: "POST",
@@ -734,13 +743,13 @@
                     }
                     applyKasaStateToUI(res.body, false);
                     setKasaFeedback(
-                        alias + (desiredEnabled ? ": zapnuto." : ": vypnuto (do překročení HIGH)."),
+                        displayName + (desiredEnabled ? ": zapnuto." : ": vypnuto (do překročení HIGH)."),
                         false
                     );
                 })
                 .catch(function() {
                     checkbox.checked = !desiredEnabled;
-                    setKasaFeedback("Nepodařilo se změnit stav hlavice " + alias + ".", true);
+                    setKasaFeedback("Nepodařilo se změnit stav hlavice " + displayName + ".", true);
                 });
         }
 
