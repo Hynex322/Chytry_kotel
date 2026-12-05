@@ -56,6 +56,7 @@ SETTINGS_FILENAME = "kasa_settings.json"
 # Hlavice, které lze v nastavení jednotlivě vypnout/zapnout (výchozí: všechny zapnuté)
 TOGGLEABLE_THERMOSTATS: Tuple[str, ...] = (
     "Termostat u Kuby",
+    "Termostat ložnice",
     "Termostat koupelna patro",
     "Term.pracovna",
     "Hynkův pokoj",

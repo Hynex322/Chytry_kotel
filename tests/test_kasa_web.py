@@ -19,7 +19,7 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             settings_path = os.path.join(tmpdir, "kasa_settings.json")
 
-            # Neexistující soubor -> vrátí 4 výchozí prahy a všechny 4 přepínače zapnuté
+            # Neexistující soubor -> vrátí 4 výchozí prahy a všech 5 přepínačů zapnutých
             loaded, resolved = KasaControl.load_kasa_settings(settings_path=settings_path)
             self.assertEqual(resolved, settings_path)
             self.assertEqual(loaded["low_temp_threshold"], 50.0)
@@ -30,15 +30,17 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                 loaded["device_switches"],
                 {
                     "Termostat u Kuby": True,
+                    "Termostat ložnice": True,
                     "Termostat koupelna patro": True,
                     "Term.pracovna": True,
                     "Hynkův pokoj": True,
                 },
             )
 
-            # Uložení nových prahů i vypnutí jedné hlavice a znovunačtení
+            # Uložení nových prahů i vypnutí vybraných hlavic a znovunačtení
             switches = {
                 "Termostat u Kuby": False,
+                "Termostat ložnice": False,
                 "Termostat koupelna patro": True,
                 "Term.pracovna": True,
                 "Hynkův pokoj": False,
@@ -142,7 +144,7 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertIn('id="kasa-high-input"', html)
                             for alias in KasaControl.TOGGLEABLE_THERMOSTATS:
                                 self.assertIn(f'data-alias="{alias}"', html)
-                            for label in ("Kubův pokoj", "Koupelna patro", "Pracovna", "Hynkův pokoj"):
+                            for label in ("Kubův pokoj", "Ložnice", "Koupelna patro", "Pracovna", "Hynkův pokoj"):
                                 self.assertIn(f">{label}<", html)
                             self.assertNotIn("Aktuálně nastaveno", html)
 
@@ -158,6 +160,7 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                                     "high_temp_threshold": 80.0,
                                     "device_switches": {
                                         "Termostat u Kuby": True,
+                                        "Termostat ložnice": True,
                                         "Termostat koupelna patro": True,
                                         "Term.pracovna": True,
                                         "Hynkův pokoj": True,
@@ -172,7 +175,7 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             Main.sync_kasa_state(last_temperature=85.0)
                             self.assertFalse(Main.kasa_controller.enabled)
 
-                            # 3) Přepnutí jednotlivé hlavice ("Termostat u Kuby" -> vypnuto)
+                            # 3) Přepnutí jednotlivých hlavic ("Termostat u Kuby" a "Termostat ložnice" -> vypnuto)
                             resp_dev = client.post(
                                 "/api/kasa/device-toggle",
                                 json={"alias": "Termostat u Kuby", "enabled": False},
@@ -180,15 +183,23 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertEqual(resp_dev.status_code, 200)
                             self.assertFalse(resp_dev.get_json()["device_switches"]["Termostat u Kuby"])
 
-                            # Nepřepínatelná hlavice ("Termostat ložnice") -> HTTP 400
-                            resp_dev_bad = client.post(
+                            resp_dev_loz = client.post(
                                 "/api/kasa/device-toggle",
                                 json={"alias": "Termostat ložnice", "enabled": False},
+                            )
+                            self.assertEqual(resp_dev_loz.status_code, 200)
+                            self.assertFalse(resp_dev_loz.get_json()["device_switches"]["Termostat ložnice"])
+
+                            # Neznámá hlavice -> HTTP 400
+                            resp_dev_bad = client.post(
+                                "/api/kasa/device-toggle",
+                                json={"alias": "Neznámá hlavice", "enabled": False},
                             )
                             self.assertEqual(resp_dev_bad.status_code, 400)
 
                             Main.sync_kasa_state()
                             self.assertFalse(Main.kasa_controller.device_switches["Termostat u Kuby"])
+                            self.assertFalse(Main.kasa_controller.device_switches["Termostat ložnice"])
                             self.assertTrue(Main.kasa_controller.device_switches["Hynkův pokoj"])
 
                             # 4) Neplatné pořadí prahů -> HTTP 400

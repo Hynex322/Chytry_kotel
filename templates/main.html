@@ -526,11 +526,12 @@
                     {% set dev_switches = kasa_device_switches|default({}) %}
                     {% set device_labels = {
                         'Termostat u Kuby': 'Kubův pokoj',
+                        'Termostat ložnice': 'Ložnice',
                         'Termostat koupelna patro': 'Koupelna patro',
                         'Term.pracovna': 'Pracovna',
                         'Hynkův pokoj': 'Hynkův pokoj'
                     } %}
-                    {% for alias in kasa_toggleable_thermostats|default(['Termostat u Kuby', 'Termostat koupelna patro', 'Term.pracovna', 'Hynkův pokoj']) %}
+                    {% for alias in kasa_toggleable_thermostats|default(['Termostat u Kuby', 'Termostat ložnice', 'Termostat koupelna patro', 'Term.pracovna', 'Hynkův pokoj']) %}
                     {% set is_dev_on = dev_switches.get(alias, true) %}
                     {% set display_name = device_labels.get(alias, alias) %}
                     <div class="kasa-device-row">
