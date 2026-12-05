@@ -480,6 +480,7 @@
                             step="0.5"
                             min="0"
                             max="117"
+                            oninput="markKasaThresholdsDirty()"
                             value="{{ kasa_low_temp|default(50.0) }}">
                     </label>
                     <label class="kasa-field" for="kasa-low-middle-input">
@@ -490,6 +491,7 @@
                             step="0.5"
                             min="0.5"
                             max="118"
+                            oninput="markKasaThresholdsDirty()"
                             value="{{ kasa_low_middle_temp|default(60.0) }}">
                     </label>
                     <label class="kasa-field" for="kasa-high-middle-input">
@@ -500,6 +502,7 @@
                             step="0.5"
                             min="1"
                             max="119"
+                            oninput="markKasaThresholdsDirty()"
                             value="{{ kasa_high_middle_temp|default(70.0) }}">
                     </label>
                     <label class="kasa-field" for="kasa-high-input">
@@ -510,6 +513,7 @@
                             step="0.5"
                             min="1.5"
                             max="120"
+                            oninput="markKasaThresholdsDirty()"
                             value="{{ kasa_high_temp|default(80.0) }}">
                     </label>
                 </div>
@@ -581,13 +585,34 @@
             refreshKasaState();
         }
 
+        var kasaThresholdsDirty = false;
+        var KASA_THRESHOLD_INPUT_IDS = [
+            "kasa-low-input",
+            "kasa-low-middle-input",
+            "kasa-high-middle-input",
+            "kasa-high-input"
+        ];
+
+        function markKasaThresholdsDirty()
+        {
+            kasaThresholdsDirty = true;
+        }
+
+        function isAnyThresholdInputFocused()
+        {
+            var active = document.activeElement;
+            if (!active || !active.id) { return false; }
+            return KASA_THRESHOLD_INPUT_IDS.indexOf(active.id) !== -1;
+        }
+
         function toggleKasaPanel()
         {
             var panel = document.getElementById("kasa-panel");
             if (!panel) { return; }
             panel.classList.toggle("hidden");
+            kasaThresholdsDirty = false;
             if (!panel.classList.contains("hidden")) {
-                refreshKasaState();
+                refreshKasaState(true);
             }
         }
 
@@ -613,19 +638,27 @@
                     toggleStatus.className = "kasa-switch-status " + (data.enabled ? "kasa-on" : "kasa-off");
                 }
             }
-            var inputMap = [
-                ["kasa-low-input", data.low_temp_threshold],
-                ["kasa-low-middle-input", data.low_middle_temp_threshold],
-                ["kasa-high-middle-input", data.high_middle_temp_threshold],
-                ["kasa-high-input", data.high_temp_threshold]
-            ];
-            for (var i = 0; i < inputMap.length; i++) {
-                var val = inputMap[i][1];
-                if (typeof val === "number") {
-                    var el = document.getElementById(inputMap[i][0]);
-                    if (el && (forceInputs || document.activeElement !== el)) {
-                        el.value = val;
+            var panel = document.getElementById("kasa-panel");
+            var panelOpen = panel && !panel.classList.contains("hidden");
+            var allowInputOverwrite = !!forceInputs || (!panelOpen && !kasaThresholdsDirty && !isAnyThresholdInputFocused());
+            if (allowInputOverwrite) {
+                var inputMap = [
+                    ["kasa-low-input", data.low_temp_threshold],
+                    ["kasa-low-middle-input", data.low_middle_temp_threshold],
+                    ["kasa-high-middle-input", data.high_middle_temp_threshold],
+                    ["kasa-high-input", data.high_temp_threshold]
+                ];
+                for (var i = 0; i < inputMap.length; i++) {
+                    var val = inputMap[i][1];
+                    if (typeof val === "number") {
+                        var el = document.getElementById(inputMap[i][0]);
+                        if (el) {
+                            el.value = val;
+                        }
                     }
+                }
+                if (forceInputs) {
+                    kasaThresholdsDirty = false;
                 }
             }
             if (data.device_switches && typeof data.device_switches === "object") {
@@ -640,11 +673,11 @@
             }
         }
 
-        function refreshKasaState()
+        function refreshKasaState(forceInputs)
         {
             fetch("/api/kasa", { cache: "no-store" })
                 .then(function(resp) { return resp.ok ? resp.json() : null; })
-                .then(function(data) { applyKasaStateToUI(data, false); })
+                .then(function(data) { applyKasaStateToUI(data, !!forceInputs); })
                 .catch(function() {});
         }
 
