@@ -61,14 +61,17 @@ class TestTrixieCompatibility(unittest.TestCase):
             import LedBar
             import Pin
             import Relay
+            import ServoControl
 
             importlib.reload(Pin)
             importlib.reload(Relay)
             importlib.reload(Button)
             importlib.reload(LedBar)
+            importlib.reload(ServoControl)
 
             # Samotný import nesmí sahat na hardware
             fake_gpio.setmode.assert_not_called()
+            fake_gpio.PWM.assert_not_called()
 
             # Po inicializaci se nastaví BCM mód
             p = Pin.Pin(22)

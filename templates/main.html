@@ -379,6 +379,48 @@
             .kasa-feedback.err {
                 color: #ff7b7b;
             }
+            .servo-section {
+                margin-top: 18px;
+                padding-top: 16px;
+                border-top: 1px solid #666;
+            }
+            .servo-thresholds {
+                display: grid;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 10px 10px;
+                margin-bottom: 12px;
+            }
+            .servo-manual {
+                margin-top: 14px;
+            }
+            .servo-manual-title {
+                font-size: 13px;
+                color: #ddd;
+                margin: 0 0 8px 0;
+            }
+            .servo-pos-buttons {
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: center;
+                gap: 8px;
+            }
+            .servo-pos-btn {
+                padding: 8px 12px;
+                border: 1px solid #222;
+                border-radius: 8px;
+                background-color: #3b3b3b;
+                color: white;
+                font-size: 14px;
+                font-weight: bold;
+                cursor: pointer;
+            }
+            .servo-pos-btn:hover {
+                background-color: #505050;
+            }
+            .servo-pos-btn.active {
+                background-color: #03b538;
+                border-color: #6df57e;
+            }
 
             @media (max-width: 600px) {
                 body {
@@ -430,6 +472,12 @@
                     width: 100%;
                     padding: 11px 16px;
                 }
+                .servo-thresholds {
+                    grid-template-columns: 1fr;
+                }
+                .servo-pos-btn {
+                    flex: 1 1 42%;
+                }
             }
 
         </style>
@@ -441,6 +489,7 @@
                 <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
                 <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
                 <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
+                <div>Větrací dvířka: <span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if servo_mode|default('auto') == 'manual' %} (Ručně){% elif servo_mode|default('auto') == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
             </div>
             <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
 
@@ -550,6 +599,75 @@
                     {% endfor %}
                 </div>
                 <div id="kasa-feedback" class="kasa-feedback"></div>
+
+                <div class="servo-section" id="servo-section">
+                    <h2>Větrací dvířka (MG996R)</h2>
+                    <div class="kasa-switch-row">
+                        <span class="kasa-switch-label">Automatika dvířek:</span>
+                        <label class="kasa-switch" title="Zapnout / vypnout automatické řízení větracích dvířek">
+                            <input
+                                type="checkbox"
+                                id="servo-toggle-input"
+                                {{ 'checked' if servo_enabled|default(true) else '' }}
+                                onchange="toggleServo(this.checked)">
+                            <span class="kasa-slider"></span>
+                        </label>
+                        <span
+                            id="servo-toggle-status"
+                            class="kasa-switch-status {{ 'kasa-on' if servo_enabled|default(true) else 'kasa-off' }}">
+                            {{ 'ZAPNUTO' if servo_enabled|default(true) else 'VYPNUTO' }}
+                        </span>
+                    </div>
+                    <div class="servo-thresholds">
+                        <label class="kasa-field" for="servo-temp-50-input">
+                            50 % od (°C)
+                            <input
+                                id="servo-temp-50-input"
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                max="118"
+                                oninput="markServoThresholdsDirty()"
+                                value="{{ servo_temp_50|default(65.0) }}">
+                        </label>
+                        <label class="kasa-field" for="servo-temp-25-input">
+                            25 % od (°C)
+                            <input
+                                id="servo-temp-25-input"
+                                type="number"
+                                step="0.5"
+                                min="0.5"
+                                max="119"
+                                oninput="markServoThresholdsDirty()"
+                                value="{{ servo_temp_25|default(75.0) }}">
+                        </label>
+                        <label class="kasa-field" for="servo-temp-closed-input">
+                            Zavřeno od (°C)
+                            <input
+                                id="servo-temp-closed-input"
+                                type="number"
+                                step="0.5"
+                                min="1"
+                                max="120"
+                                oninput="markServoThresholdsDirty()"
+                                value="{{ servo_temp_closed|default(83.0) }}">
+                        </label>
+                    </div>
+                    <button type="button" id="servo-save-btn" class="kasa-save-btn" onclick="saveServoThresholds()">
+                        Uložit prahy dvířek
+                    </button>
+                    <div class="servo-manual">
+                        <p class="servo-manual-title">Ruční test polohy dvířek:</p>
+                        <div class="servo-pos-buttons">
+                            <button type="button" class="servo-pos-btn" data-percent="0" onclick="setServoPosition(0)">Zavřeno (0 %)</button>
+                            <button type="button" class="servo-pos-btn" data-percent="25" onclick="setServoPosition(25)">25 %</button>
+                            <button type="button" class="servo-pos-btn" data-percent="50" onclick="setServoPosition(50)">50 %</button>
+                            <button type="button" class="servo-pos-btn" data-percent="100" onclick="setServoPosition(100)">100 %</button>
+                            <button type="button" id="servo-auto-btn" class="servo-pos-btn {{ 'active' if servo_mode|default('auto') == 'auto' else '' }}" onclick="setServoPosition(null)">Auto</button>
+                        </div>
+                    </div>
+                    <div id="servo-feedback" class="kasa-feedback"></div>
+                </div>
             </div>
 
             <div id="graph" class="graph">
@@ -592,6 +710,7 @@
             ajax("/avgTemp", "get", update_ajax_avgTemp);
             ajax("/temp", "get", update_ajax);
             refreshKasaState();
+            refreshServoState();
         }
 
         var kasaThresholdsDirty = false;
@@ -620,8 +739,10 @@
             if (!panel) { return; }
             panel.classList.toggle("hidden");
             kasaThresholdsDirty = false;
+            servoThresholdsDirty = false;
             if (!panel.classList.contains("hidden")) {
                 refreshKasaState(true);
+                refreshServoState(true);
             }
         }
 
@@ -801,6 +922,213 @@
                 })
                 .catch(function() {
                     setKasaFeedback("Nepodařilo se uložit prahové teploty.", true);
+                });
+        }
+
+        var servoThresholdsDirty = false;
+        var SERVO_THRESHOLD_INPUT_IDS = [
+            "servo-temp-50-input",
+            "servo-temp-25-input",
+            "servo-temp-closed-input"
+        ];
+
+        function markServoThresholdsDirty()
+        {
+            servoThresholdsDirty = true;
+        }
+
+        function isAnyServoThresholdInputFocused()
+        {
+            var active = document.activeElement;
+            if (!active || !active.id) { return false; }
+            return SERVO_THRESHOLD_INPUT_IDS.indexOf(active.id) !== -1;
+        }
+
+        function setServoFeedback(text, isError)
+        {
+            var el = document.getElementById("servo-feedback");
+            if (!el) { return; }
+            el.textContent = text || "";
+            el.className = "kasa-feedback" + (text ? (isError ? " err" : " ok") : "");
+        }
+
+        function applyServoStateToUI(data, forceInputs)
+        {
+            if (!data) { return; }
+            var statusLabel = document.getElementById("servo-status-label");
+            if (statusLabel) {
+                var baseLabel = data.label || "Čeká na čidlo";
+                var suffix = "";
+                if (data.mode === "manual") {
+                    suffix = " (Ručně)";
+                } else if (data.mode === "off" || data.enabled === false) {
+                    suffix = " (Vypnuto)";
+                } else {
+                    suffix = " (Auto)";
+                }
+                statusLabel.textContent = baseLabel + suffix;
+            }
+
+            var toggleInput = document.getElementById("servo-toggle-input");
+            var toggleStatus = document.getElementById("servo-toggle-status");
+            if (typeof data.enabled === "boolean") {
+                if (toggleInput) {
+                    toggleInput.checked = data.enabled;
+                }
+                if (toggleStatus) {
+                    toggleStatus.textContent = data.enabled ? "ZAPNUTO" : "VYPNUTO";
+                    toggleStatus.className = "kasa-switch-status " + (data.enabled ? "kasa-on" : "kasa-off");
+                }
+            }
+
+            var panel = document.getElementById("kasa-panel");
+            var panelOpen = panel && !panel.classList.contains("hidden");
+            var allowInputOverwrite = !!forceInputs || (!panelOpen && !servoThresholdsDirty && !isAnyServoThresholdInputFocused());
+            if (allowInputOverwrite) {
+                var servoInputMap = [
+                    ["servo-temp-50-input", data.temp_50],
+                    ["servo-temp-25-input", data.temp_25],
+                    ["servo-temp-closed-input", data.temp_closed]
+                ];
+                for (var i = 0; i < servoInputMap.length; i++) {
+                    var val = servoInputMap[i][1];
+                    if (typeof val === "number") {
+                        var el = document.getElementById(servoInputMap[i][0]);
+                        if (el) {
+                            el.value = val;
+                        }
+                    }
+                }
+                if (forceInputs) {
+                    servoThresholdsDirty = false;
+                }
+            }
+
+            var autoBtn = document.getElementById("servo-auto-btn");
+            if (autoBtn) {
+                autoBtn.classList.toggle("active", data.mode === "auto");
+            }
+            var posButtons = document.querySelectorAll(".servo-pos-btn[data-percent]");
+            for (var j = 0; j < posButtons.length; j++) {
+                var btn = posButtons[j];
+                var btnPct = parseInt(btn.getAttribute("data-percent"), 10);
+                var isActive = (data.mode === "manual" && data.manual_percent === btnPct);
+                btn.classList.toggle("active", isActive);
+            }
+        }
+
+        function refreshServoState(forceInputs)
+        {
+            fetch("/api/servo", { cache: "no-store" })
+                .then(function(resp) { return resp.ok ? resp.json() : null; })
+                .then(function(data) { applyServoStateToUI(data, !!forceInputs); })
+                .catch(function() {});
+        }
+
+        function toggleServo(desiredEnabled)
+        {
+            var payload = typeof desiredEnabled === "boolean" ? { enabled: desiredEnabled } : {};
+            fetch("/api/servo/toggle", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+                .then(function(resp) {
+                    if (!resp.ok) { throw new Error("Chyba serveru"); }
+                    return resp.json();
+                })
+                .then(function(data) {
+                    applyServoStateToUI(data, false);
+                    setServoFeedback(
+                        data.enabled ? "Automatické ovládání dvířek aktivováno." : "Automatické ovládání dvířek deaktivováno.",
+                        false
+                    );
+                })
+                .catch(function() {
+                    var toggleInput = document.getElementById("servo-toggle-input");
+                    if (toggleInput && typeof desiredEnabled === "boolean") {
+                        toggleInput.checked = !desiredEnabled;
+                    }
+                    setServoFeedback("Nepodařilo se změnit stav ovládání dvířek.", true);
+                });
+        }
+
+        function saveServoThresholds()
+        {
+            var t50 = parseFloat(String(document.getElementById("servo-temp-50-input").value).replace(",", "."));
+            var t25 = parseFloat(String(document.getElementById("servo-temp-25-input").value).replace(",", "."));
+            var tClosed = parseFloat(String(document.getElementById("servo-temp-closed-input").value).replace(",", "."));
+
+            if (isNaN(t50) || isNaN(t25) || isNaN(tClosed)) {
+                setServoFeedback("Zadejte platné číselné hodnoty všech 3 prahů dvířek.", true);
+                return;
+            }
+            if (!(t50 < t25 && t25 < tClosed)) {
+                setServoFeedback("Musí platit: práh 50 % < práh 25 % < práh Zavřeno.", true);
+                return;
+            }
+
+            fetch("/api/servo/thresholds", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    temp_50: t50,
+                    temp_25: t25,
+                    temp_closed: tClosed
+                })
+            })
+                .then(function(resp) {
+                    return resp.json().then(function(body) {
+                        return { ok: resp.ok, body: body };
+                    });
+                })
+                .then(function(res) {
+                    if (!res.ok) {
+                        setServoFeedback((res.body && res.body.error) || "Chyba uložení prahů dvířek.", true);
+                        return;
+                    }
+                    applyServoStateToUI(res.body, true);
+                    setServoFeedback(
+                        "Uloženo (50 %: " + res.body.temp_50 + " / 25 %: " +
+                        res.body.temp_25 + " / Zavřeno: " + res.body.temp_closed + " °C).",
+                        false
+                    );
+                })
+                .catch(function() {
+                    setServoFeedback("Nepodařilo se uložit prahové teploty dvířek.", true);
+                });
+        }
+
+        function setServoPosition(percent)
+        {
+            var payload = (percent === null || percent === "auto")
+                ? { mode: "auto" }
+                : { percent: percent };
+
+            fetch("/api/servo/position", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+                .then(function(resp) {
+                    return resp.json().then(function(body) {
+                        return { ok: resp.ok, body: body };
+                    });
+                })
+                .then(function(res) {
+                    if (!res.ok) {
+                        setServoFeedback((res.body && res.body.error) || "Chyba nastavení polohy dvířek.", true);
+                        return;
+                    }
+                    applyServoStateToUI(res.body, false);
+                    if (res.body.mode === "manual") {
+                        setServoFeedback("Ruční poloha: " + res.body.label + ".", false);
+                    } else {
+                        setServoFeedback("Přepnuto na automatické řízení dvířek.", false);
+                    }
+                })
+                .catch(function() {
+                    setServoFeedback("Nepodařilo se nastavit polohu dvířek.", true);
                 });
         }
 

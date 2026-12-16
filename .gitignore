@@ -10,6 +10,7 @@ __pycache__/Temperature.cpython-310.pyc
 RPi/__pycache__/GPIO.cpython-310.pyc
 kasa_config.json
 kasa_settings.json
+servo_settings.json
 *.secret
 .env
 __pycache__/

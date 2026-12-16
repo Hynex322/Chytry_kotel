@@ -14,6 +14,18 @@ from KasaControl import (
     normalize_device_switches,
     save_kasa_settings,
 )
+from ServoControl import (
+    DEFAULT_SERVO_PIN,
+    DEFAULT_TEMP_25,
+    DEFAULT_TEMP_50,
+    DEFAULT_TEMP_CLOSED,
+    PERCENT_TO_STATE,
+    STATE_LABELS,
+    VALID_PERCENTS,
+    load_servo_settings,
+    percent_to_angle,
+    save_servo_settings,
+)
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 app = Flask(
@@ -29,6 +41,8 @@ server_averageTemp = None
 server_temp_warn = 85
 server_kasa_state = None
 server_kasa_settings_path = None
+server_servo_state = None
+server_servo_settings_path = None
 
 
 def _ensure_kasa_state():
@@ -68,12 +82,64 @@ def _kasa_state_payload():
     }
 
 
+def _ensure_servo_state():
+    global server_servo_state
+    if server_servo_state is None:
+        settings, _ = load_servo_settings(
+            settings_path=server_servo_settings_path,
+            default_temp_50=DEFAULT_TEMP_50,
+            default_temp_25=DEFAULT_TEMP_25,
+            default_temp_closed=DEFAULT_TEMP_CLOSED,
+        )
+        server_servo_state = {
+            "enabled": True,
+            "mode": "auto",
+            "manual_percent": None,
+            "temp_50": settings["temp_50"],
+            "temp_25": settings["temp_25"],
+            "temp_closed": settings["temp_closed"],
+            "current_state": None,
+            "current_percent": None,
+            "current_angle": None,
+            "label": "Čeká na čidlo",
+            "gpio_pin": DEFAULT_SERVO_PIN,
+        }
+    return server_servo_state
+
+
+def _servo_state_payload():
+    state = _ensure_servo_state()
+    enabled = bool(state.get("enabled", True))
+    raw_manual = state.get("manual_percent", None)
+    manual_percent = int(raw_manual) if raw_manual is not None else None
+    if manual_percent is not None and manual_percent not in VALID_PERCENTS:
+        manual_percent = None
+
+    mode = "manual" if manual_percent is not None else ("auto" if enabled else "off")
+    current_percent = state.get("current_percent", None)
+    current_angle = state.get("current_angle", None)
+    return {
+        "enabled": enabled,
+        "mode": mode,
+        "manual_percent": manual_percent,
+        "temp_50": float(state.get("temp_50", DEFAULT_TEMP_50)),
+        "temp_25": float(state.get("temp_25", DEFAULT_TEMP_25)),
+        "temp_closed": float(state.get("temp_closed", DEFAULT_TEMP_CLOSED)),
+        "current_state": state.get("current_state", None),
+        "current_percent": int(current_percent) if current_percent is not None else None,
+        "current_angle": float(current_angle) if current_angle is not None else None,
+        "label": str(state.get("label") or "Čeká na čidlo"),
+        "gpio_pin": int(state.get("gpio_pin", DEFAULT_SERVO_PIN)),
+    }
+
+
 @app.route("/")
 def index():
     global server_history, server_maxTemp, server_averageTemp, server_temp_warn
     current_temp = sensor.get_temperature()
     temp_display = round(current_temp, 1) if current_temp is not None else "N/A"
     kasa_payload = _kasa_state_payload()
+    servo_payload = _servo_state_payload()
     return render_template(
         'main.html', 
         temp=temp_display,
@@ -89,6 +155,14 @@ def index():
         kasa_high_temp=kasa_payload["high_temp_threshold"],
         kasa_device_switches=kasa_payload["device_switches"],
         kasa_toggleable_thermostats=list(TOGGLEABLE_THERMOSTATS),
+        servo_enabled=servo_payload["enabled"],
+        servo_mode=servo_payload["mode"],
+        servo_manual_percent=servo_payload["manual_percent"],
+        servo_temp_50=servo_payload["temp_50"],
+        servo_temp_25=servo_payload["temp_25"],
+        servo_temp_closed=servo_payload["temp_closed"],
+        servo_label=servo_payload["label"],
+        servo_percent=servo_payload["current_percent"],
     )
 
 
@@ -185,6 +259,94 @@ def api_kasa_device_toggle():
     return jsonify(_kasa_state_payload())
 
 
+@app.route("/api/servo", methods=["GET"])
+def api_servo_get():
+    return jsonify(_servo_state_payload())
+
+
+@app.route("/api/servo/toggle", methods=["POST"])
+def api_servo_toggle():
+    state = _ensure_servo_state()
+    data = request.get_json(silent=True) or {}
+    if "enabled" in data:
+        desired = bool(data["enabled"])
+    else:
+        desired = not bool(state.get("enabled", True))
+    state["enabled"] = desired
+    if desired:
+        state["manual_percent"] = None
+        state["mode"] = "auto"
+    elif state.get("manual_percent") is None:
+        state["mode"] = "off"
+    return jsonify(_servo_state_payload())
+
+
+@app.route("/api/servo/thresholds", methods=["POST"])
+def api_servo_thresholds():
+    state = _ensure_servo_state()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form
+
+    t50_raw = data.get("temp_50")
+    t25_raw = data.get("temp_25")
+    tclosed_raw = data.get("temp_closed")
+
+    try:
+        saved, _ = save_servo_settings(
+            t50_raw,
+            t25_raw,
+            tclosed_raw,
+            settings_path=server_servo_settings_path,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except OSError as exc:
+        return jsonify({"error": f"Nepodařilo se uložit konfiguraci dvířek: {exc}"}), 500
+
+    state["temp_50"] = saved["temp_50"]
+    state["temp_25"] = saved["temp_25"]
+    state["temp_closed"] = saved["temp_closed"]
+    return jsonify(_servo_state_payload())
+
+
+@app.route("/api/servo/position", methods=["POST"])
+def api_servo_position():
+    state = _ensure_servo_state()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form
+
+    mode_raw = str(data.get("mode") or "").strip().lower()
+    raw_pct = data.get("percent")
+    if mode_raw == "auto" or ("percent" in data and raw_pct is None) or str(raw_pct or "").strip().lower() == "auto":
+        state["manual_percent"] = None
+        state["mode"] = "auto" if bool(state.get("enabled", True)) else "off"
+        return jsonify(_servo_state_payload())
+
+    try:
+        if isinstance(raw_pct, bool) or raw_pct is None or str(raw_pct).strip() == "":
+            raise ValueError()
+        num = float(raw_pct)
+        if not num.is_integer():
+            raise ValueError()
+        pct = int(num)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Neplatná poloha dvířek. Povolené hodnoty jsou 0, 25, 50, 100 nebo auto."}), 400
+
+    if pct not in VALID_PERCENTS:
+        return jsonify({"error": f"Neplatná poloha {pct} %. Povolené hodnoty jsou: 0, 25, 50, 100."}), 400
+
+    target_state = PERCENT_TO_STATE[pct]
+    state["manual_percent"] = pct
+    state["mode"] = "manual"
+    state["current_percent"] = pct
+    state["current_state"] = target_state
+    state["current_angle"] = percent_to_angle(pct)
+    state["label"] = STATE_LABELS[target_state]
+    return jsonify(_servo_state_payload())
+
+
 @app.route("/temp")
 def temp():
     current_temp = sensor.get_temperature()
@@ -251,9 +413,12 @@ def run(
     temp_warn=85,
     kasa_state=None,
     kasa_settings_path=None,
+    servo_state=None,
+    servo_settings_path=None,
 ):
     global sensor, server_history, server_maxTemp, server_averageTemp, server_temp_warn
     global server_kasa_state, server_kasa_settings_path
+    global server_servo_state, server_servo_settings_path
     sensor = tmp_sensor
     server_history = history
     server_maxTemp = max_temp  # Sdílená proměnná
@@ -261,7 +426,10 @@ def run(
     server_temp_warn = temp_warn
     server_kasa_state = kasa_state
     server_kasa_settings_path = kasa_settings_path
+    server_servo_state = servo_state
+    server_servo_settings_path = servo_settings_path
     _ensure_kasa_state()
+    _ensure_servo_state()
 
     port = int(os.environ.get("KOTEL_PORT", 80))
     app.run(host='0.0.0.0', port=port, debug=False, use_reloader=False)
@@ -275,6 +443,8 @@ def run_async(
     temp_warn=85,
     kasa_state=None,
     kasa_settings_path=None,
+    servo_state=None,
+    servo_settings_path=None,
 ):
     p = multiprocessing.Process(
         target=run,
@@ -287,6 +457,8 @@ def run_async(
             temp_warn,
             kasa_state,
             kasa_settings_path,
+            servo_state,
+            servo_settings_path,
         ),
     )
     p.start()

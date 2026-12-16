@@ -24,6 +24,17 @@ from LedBar import LedBar
 from Pin import Pin
 from Relay import Relay
 import Server
+from ServoControl import (
+    DEFAULT_ANGLE_CLOSED,
+    DEFAULT_ANGLE_OPEN,
+    DEFAULT_HYSTERESIS,
+    DEFAULT_SERVO_PIN,
+    DEFAULT_TEMP_25,
+    DEFAULT_TEMP_50,
+    VALID_PERCENTS,
+    ServoDoorController,
+    load_servo_settings,
+)
 from Temperature import TemperatureSensor
 
 # config
@@ -63,6 +74,16 @@ main_tmp_sensor = '28-00000a10a10f'
 siren_pin = 22
 bar_pins = [12, 5, 6, 13, 19]
 yellowLed_pin = 16
+servo_pin = DEFAULT_SERVO_PIN
+
+# Servo dvířka kotle (MG996R 180°)
+SERVO_TEMP_50 = DEFAULT_TEMP_50
+SERVO_TEMP_25 = DEFAULT_TEMP_25
+SERVO_TEMP_CLOSED = float(TEMP_SOS_WARN)
+SERVO_ANGLE_CLOSED = DEFAULT_ANGLE_CLOSED
+SERVO_ANGLE_OPEN = DEFAULT_ANGLE_OPEN
+SERVO_HYSTERESIS = DEFAULT_HYSTERESIS
+SERVO_SETTINGS_PATH = None
 
 # server config
 ip = '192.168.43.102'
@@ -80,6 +101,8 @@ bar = None
 siren_stop_btn = None
 kasa_controller = None
 kasa_state = None
+servo_controller = None
+servo_state = None
 server_process = None
 history_60 = []  # list pro vypocet prumeru za 60 minut
 manager = None
@@ -131,7 +154,7 @@ def _run_power_action(action):
 
 def init_shared_state():
     """Inicializuje sdílený stav a objekty bez otevření GPIO a bez spuštění vláken."""
-    global tmp_sensor, kasa_controller, kasa_state
+    global tmp_sensor, kasa_controller, kasa_state, servo_controller, servo_state
     global manager, maxTemp, averageTemp, history
 
     _enable_w1_modules()
@@ -142,6 +165,12 @@ def init_shared_state():
         default_low_middle=LOW_MIDDLE_TEMP_THRESHOLD,
         default_high_middle=HIGH_MIDDLE_TEMP_THRESHOLD,
         default_high=HIGH_TEMP_THRESHOLD,
+    )
+    saved_servo_settings, _ = load_servo_settings(
+        settings_path=SERVO_SETTINGS_PATH,
+        default_temp_50=SERVO_TEMP_50,
+        default_temp_25=SERVO_TEMP_25,
+        default_temp_closed=SERVO_TEMP_CLOSED,
     )
 
     tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
@@ -157,6 +186,17 @@ def init_shared_state():
         enabled=True,  # Výchozí stav po zapnutí/restartu je vždy ZAPNUTO
         device_switches=saved_settings["device_switches"],
     )
+    servo_controller = ServoDoorController(
+        pin=servo_pin,
+        temp_50=saved_servo_settings["temp_50"],
+        temp_25=saved_servo_settings["temp_25"],
+        temp_closed=saved_servo_settings["temp_closed"],
+        hysteresis=SERVO_HYSTERESIS,
+        angle_closed=SERVO_ANGLE_CLOSED,
+        angle_open=SERVO_ANGLE_OPEN,
+        enabled=True,
+        setup_gpio=False,
+    )
 
     # Vytvoříme Manager pro sdílenou paměť (před spuštěním vláken i před otevřením GPIO)
     manager = Manager()
@@ -171,6 +211,7 @@ def init_shared_state():
         "high_temp_threshold": saved_settings["high_temp_threshold"],
         "device_switches": dict(saved_settings["device_switches"]),
     })
+    servo_state = manager.dict(servo_controller.get_status())
 
     # definice jak casto se spusti ulozeni prumerne teploty
     schedule.clear()
@@ -215,14 +256,87 @@ def sync_kasa_state(last_temperature=None):
         kasa_controller.update_for_temperature(last_temperature)
 
 
+def _publish_servo_state():
+    """Zapíše aktuální stav servo řadiče do sdíleného Manager.dict."""
+    if servo_controller is None or servo_state is None:
+        return
+    try:
+        servo_state.update(servo_controller.get_status())
+    except Exception:
+        pass
+
+
+def sync_servo_state(last_temperature=None):
+    """Synchronizuje přepínač, 3 prahy a ruční polohu serva z webu do řadiče."""
+    if servo_controller is None or servo_state is None:
+        return
+
+    try:
+        enabled = bool(servo_state.get("enabled", True))
+        raw_manual = servo_state.get("manual_percent", None)
+        manual_percent = int(raw_manual) if raw_manual is not None else None
+        if manual_percent is not None and manual_percent not in VALID_PERCENTS:
+            manual_percent = None
+        t50 = float(servo_state.get("temp_50", servo_controller.temp_50))
+        t25 = float(servo_state.get("temp_25", servo_controller.temp_25))
+        tclosed = float(servo_state.get("temp_closed", servo_controller.temp_closed))
+    except Exception:
+        return
+
+    thresholds_changed = (
+        servo_controller.temp_50 != t50
+        or servo_controller.temp_25 != t25
+        or servo_controller.temp_closed != tclosed
+    )
+    enabled_changed = servo_controller.enabled != enabled
+    manual_changed = servo_controller.manual_percent != manual_percent
+
+    if not (thresholds_changed or enabled_changed or manual_changed):
+        return
+
+    if thresholds_changed:
+        try:
+            servo_controller.set_thresholds(t50, t25, tclosed)
+        except ValueError as exc:
+            print(f"[servo][warn] Neplatné prahy dvířek ze sdíleného stavu: {exc}")
+
+    if enabled_changed:
+        servo_controller.set_enabled(enabled)
+
+    if manual_changed:
+        try:
+            servo_controller.set_manual_percent(manual_percent, last_temperature=last_temperature)
+        except ValueError as exc:
+            print(f"[servo][warn] Neplatná ruční poloha ze sdíleného stavu: {exc}")
+    elif (thresholds_changed or enabled_changed) and enabled and manual_percent is None:
+        if last_temperature is not None:
+            servo_controller.update_for_temperature(last_temperature)
+
+    _publish_servo_state()
+
+
 def init_gpio():
     """Inicializuje GPIO piny až po forku webového serveru (prevence 'GPIO busy' v rpi-lgpio)."""
-    global sirena, yellowLed, bar, siren_stop_btn
+    global sirena, yellowLed, bar, siren_stop_btn, servo_controller
 
     sirena = Pin(siren_pin)  # siren_relay = Relay(siren_pin)
     yellowLed = Pin(yellowLed_pin)
     bar = LedBar(bar_pins, temp_bounds)
     siren_stop_btn = Button(17, 27)
+    if servo_controller is None:
+        servo_controller = ServoDoorController(
+            pin=servo_pin,
+            temp_50=SERVO_TEMP_50,
+            temp_25=SERVO_TEMP_25,
+            temp_closed=SERVO_TEMP_CLOSED,
+            hysteresis=SERVO_HYSTERESIS,
+            angle_closed=SERVO_ANGLE_CLOSED,
+            angle_open=SERVO_ANGLE_OPEN,
+            enabled=True,
+            setup_gpio=True,
+        )
+    else:
+        servo_controller.setup()
 
     # turn off the relay
     Pin(26).low()
@@ -238,13 +352,19 @@ def init_system(start_kasa_worker=True):
 
 def cleanup_system():
     """Bezpečně ukončí vlákna, webový server a uvolní GPIO linky pro lgpio/rpi-lgpio."""
-    global server_process, manager, kasa_state
+    global server_process, manager, kasa_state, servo_state
 
     _stop_event.set()
 
     if kasa_controller is not None:
         try:
             kasa_controller.stop()
+        except Exception:
+            pass
+
+    if servo_controller is not None:
+        try:
+            servo_controller.cleanup()
         except Exception:
             pass
 
@@ -274,6 +394,7 @@ def cleanup_system():
             pass
         manager = None
         kasa_state = None
+        servo_state = None
 
     if hasattr(GPIO, "cleanup"):
         try:
@@ -466,9 +587,13 @@ def main():
         schedule.run_pending()  # Zkontroluje, zda je čas na spuštění úlohy
 
         sync_kasa_state()
+        sync_servo_state()
         if temperature is not None:
             if kasa_controller is not None:
                 kasa_controller.update_for_temperature(temperature)
+            if servo_controller is not None:
+                servo_controller.update_for_temperature(temperature)
+                _publish_servo_state()
             if temperature >= temp_warn:
                 Start_alarm()
             else:
@@ -501,6 +626,7 @@ def main():
                 return
             if tick % 10 == 0:
                 sync_kasa_state(last_temperature=temperature)
+                sync_servo_state(last_temperature=temperature)
             if siren_stop_btn.get():
                 if siren_ontime < time.time():
                     print("[log]", "Alarm was paused")
@@ -576,6 +702,8 @@ if __name__ == '__main__':
             temp_warn,
             kasa_state=kasa_state,
             kasa_settings_path=KASA_SETTINGS_PATH,
+            servo_state=servo_state,
+            servo_settings_path=SERVO_SETTINGS_PATH,
         )
         # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
 
