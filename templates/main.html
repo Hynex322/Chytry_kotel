@@ -489,7 +489,7 @@
                 <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
                 <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
                 <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
-                <div>Větrací dvířka: <span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if servo_mode|default('auto') == 'manual' %} (Ručně){% elif servo_mode|default('auto') == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
+                <div>Větrací dvířka: <span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if servo_mode|default('auto') == 'prikladani' %}{% elif servo_mode|default('auto') == 'manual' %} (Ručně){% elif servo_mode|default('auto') == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
             </div>
             <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
 
@@ -664,6 +664,7 @@
                             <button type="button" class="servo-pos-btn" data-percent="50" onclick="setServoPosition(50)">50 %</button>
                             <button type="button" class="servo-pos-btn" data-percent="100" onclick="setServoPosition(100)">100 %</button>
                             <button type="button" id="servo-auto-btn" class="servo-pos-btn {{ 'active' if servo_mode|default('auto') == 'auto' else '' }}" onclick="setServoPosition(null)">Auto</button>
+                            <button type="button" id="servo-prikladani-btn" class="servo-pos-btn {{ 'active' if servo_mode|default('auto') == 'prikladani' else '' }}" onclick="toggleServoPrikladani()">Přikládání</button>
                         </div>
                     </div>
                     <div id="servo-feedback" class="kasa-feedback"></div>
@@ -958,15 +959,19 @@
             var statusLabel = document.getElementById("servo-status-label");
             if (statusLabel) {
                 var baseLabel = data.label || "Čeká na čidlo";
-                var suffix = "";
-                if (data.mode === "manual") {
-                    suffix = " (Ručně)";
-                } else if (data.mode === "off" || data.enabled === false) {
-                    suffix = " (Vypnuto)";
+                if (data.mode === "prikladani") {
+                    statusLabel.textContent = data.label || "Přikládání (Zavřeno)";
                 } else {
-                    suffix = " (Auto)";
+                    var suffix = "";
+                    if (data.mode === "manual") {
+                        suffix = " (Ručně)";
+                    } else if (data.mode === "off" || data.enabled === false) {
+                        suffix = " (Vypnuto)";
+                    } else {
+                        suffix = " (Auto)";
+                    }
+                    statusLabel.textContent = baseLabel + suffix;
                 }
-                statusLabel.textContent = baseLabel + suffix;
             }
 
             var toggleInput = document.getElementById("servo-toggle-input");
@@ -1007,6 +1012,10 @@
             var autoBtn = document.getElementById("servo-auto-btn");
             if (autoBtn) {
                 autoBtn.classList.toggle("active", data.mode === "auto");
+            }
+            var prikladaniBtn = document.getElementById("servo-prikladani-btn");
+            if (prikladaniBtn) {
+                prikladaniBtn.classList.toggle("active", data.mode === "prikladani");
             }
             var posButtons = document.querySelectorAll(".servo-pos-btn[data-percent]");
             for (var j = 0; j < posButtons.length; j++) {
@@ -1129,6 +1138,31 @@
                 })
                 .catch(function() {
                     setServoFeedback("Nepodařilo se nastavit polohu dvířek.", true);
+                });
+        }
+
+        function toggleServoPrikladani()
+        {
+            fetch("/api/servo/prikladani", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({})
+            })
+                .then(function(resp) {
+                    if (!resp.ok) { throw new Error("Chyba serveru"); }
+                    return resp.json();
+                })
+                .then(function(data) {
+                    applyServoStateToUI(data, false);
+                    setServoFeedback(
+                        data.prikladani_active
+                            ? "Režim Přikládání aktivován: dvířka zavřena (0°)."
+                            : "Režim Přikládání ukončen: obnoveno automatické řízení.",
+                        false
+                    );
+                })
+                .catch(function() {
+                    setServoFeedback("Nepodařilo se přepnout režim Přikládání.", true);
                 });
         }
 

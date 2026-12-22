@@ -48,6 +48,7 @@ SOS_TREND_MINUTES = 3 # casove okno v minutach pro vyhodnoceni trendu teploty v 
 SOS_RISING_PAUSES = (0.6, 0.4, 0.25, 0.15, 0.08)   # zrychlujici se pipani = efekt stoupani
 SOS_FALLING_PAUSES = (0.08, 0.15, 0.25, 0.4, 0.6)  # zpomalujici se pipani = efekt klesani
 press_for_turnoff = 50  # times btn is pressed to turnoff
+press_for_prikladani_max = 20  # max ticks (2.0 s) pro kratke stisknuti -> prikladani
 lowBound  = 40
 FALLaLARM = 2
 HISTORYlEN = 10
@@ -267,12 +268,13 @@ def _publish_servo_state():
 
 
 def sync_servo_state(last_temperature=None):
-    """Synchronizuje přepínač, 3 prahy a ruční polohu serva z webu do řadiče."""
+    """Synchronizuje přepínač, 3 prahy, režim přikládání a ruční polohu serva z webu do řadiče."""
     if servo_controller is None or servo_state is None:
         return
 
     try:
         enabled = bool(servo_state.get("enabled", True))
+        prikladani_active = bool(servo_state.get("prikladani_active", False))
         raw_manual = servo_state.get("manual_percent", None)
         manual_percent = int(raw_manual) if raw_manual is not None else None
         if manual_percent is not None and manual_percent not in VALID_PERCENTS:
@@ -289,9 +291,10 @@ def sync_servo_state(last_temperature=None):
         or servo_controller.temp_closed != tclosed
     )
     enabled_changed = servo_controller.enabled != enabled
+    prikladani_changed = servo_controller.prikladani_active != prikladani_active
     manual_changed = servo_controller.manual_percent != manual_percent
 
-    if not (thresholds_changed or enabled_changed or manual_changed):
+    if not (thresholds_changed or enabled_changed or prikladani_changed or manual_changed):
         return
 
     if thresholds_changed:
@@ -300,17 +303,31 @@ def sync_servo_state(last_temperature=None):
         except ValueError as exc:
             print(f"[servo][warn] Neplatné prahy dvířek ze sdíleného stavu: {exc}")
 
-    if enabled_changed:
-        servo_controller.set_enabled(enabled)
+    if prikladani_changed:
+        if prikladani_active:
+            servo_controller.activate_prikladani()
+        else:
+            if manual_percent is not None:
+                try:
+                    servo_controller.set_manual_percent(manual_percent, last_temperature=last_temperature)
+                except ValueError as exc:
+                    print(f"[servo][warn] Neplatná ruční poloha ze sdíleného stavu: {exc}")
+            elif not enabled:
+                servo_controller.set_enabled(False)
+            else:
+                servo_controller.deactivate_prikladani(last_temperature=last_temperature)
+    else:
+        if enabled_changed:
+            servo_controller.set_enabled(enabled)
 
-    if manual_changed:
-        try:
-            servo_controller.set_manual_percent(manual_percent, last_temperature=last_temperature)
-        except ValueError as exc:
-            print(f"[servo][warn] Neplatná ruční poloha ze sdíleného stavu: {exc}")
-    elif (thresholds_changed or enabled_changed) and enabled and manual_percent is None:
-        if last_temperature is not None:
-            servo_controller.update_for_temperature(last_temperature)
+        if manual_changed:
+            try:
+                servo_controller.set_manual_percent(manual_percent, last_temperature=last_temperature)
+            except ValueError as exc:
+                print(f"[servo][warn] Neplatná ruční poloha ze sdíleného stavu: {exc}")
+        elif (thresholds_changed or enabled_changed) and enabled and manual_percent is None and not prikladani_active:
+            if last_temperature is not None:
+                servo_controller.update_for_temperature(last_temperature)
 
     _publish_servo_state()
 
@@ -413,6 +430,35 @@ def Start_alarm():
 
 def Stop_alarm():
     sirena.low() #siren_relay.off()
+
+
+def prikladani(last_temperature=None):
+    """Přepne režim přikládání (zavře dvířka na 0° a vypne řízení teplotou / obnoví řízení podle aktuální teploty)."""
+    if servo_controller is None:
+        print("[servo][warn] Servo řadič není inicializován, nelze přepnout přikládání.")
+        return None
+    active = servo_controller.toggle_prikladani(last_temperature=last_temperature)
+    _publish_servo_state()
+    return active
+
+
+def process_button_tick(is_pressed, pressed_for, last_temperature=None):
+    """Zpracuje jeden 0,1s krok stavu tlačítka (krátký stisk = přikládání, dlouhý = vypnutí)."""
+    global siren_ontime
+    if is_pressed:
+        if siren_ontime < time.time():
+            print("[log]", "Alarm was paused")
+            siren_ontime = time.time() + siren_btn_shutoff
+            Stop_alarm()
+        pressed_for += 1
+        if pressed_for >= press_for_turnoff:
+            ShutDown()
+            return pressed_for, True
+        return pressed_for, False
+
+    if 0 < pressed_for <= press_for_prikladani_max:
+        prikladani(last_temperature=last_temperature)
+    return 0, False
     
 def ShutDown():
     print("[log]", "Shutting down")
@@ -627,17 +673,13 @@ def main():
             if tick % 10 == 0:
                 sync_kasa_state(last_temperature=temperature)
                 sync_servo_state(last_temperature=temperature)
-            if siren_stop_btn.get():
-                if siren_ontime < time.time():
-                    print("[log]", "Alarm was paused")
-                    siren_ontime = time.time() + siren_btn_shutoff
-                    Stop_alarm()
-                pressed_for += 1
-                if pressed_for >= press_for_turnoff:
-                    ShutDown()
-                    return
-            else:
-                pressed_for = 0
+            pressed_for, should_exit = process_button_tick(
+                siren_stop_btn.get(),
+                pressed_for,
+                last_temperature=temperature,
+            )
+            if should_exit:
+                return
             if temperature is not None and temperature < temp_bounds[0]:
                 if blik_i > 60:
                     blik_i = 0

@@ -252,6 +252,7 @@ class ServoDoorController:
         self._current_percent: Optional[int] = None
         self._current_angle: Optional[float] = None
         self._manual_percent: Optional[int] = None
+        self._prikladani_active: bool = False
         self._enabled = bool(enabled)
 
         if setup_gpio:
@@ -281,6 +282,11 @@ class ServoDoorController:
     def current_angle(self) -> Optional[float]:
         with self._lock:
             return self._current_angle
+
+    @property
+    def prikladani_active(self) -> bool:
+        with self._lock:
+            return self._prikladani_active
 
     def _get_gpio(self) -> Any:
         return self._gpio_override if self._gpio_override is not None else GPIO
@@ -375,7 +381,7 @@ class ServoDoorController:
 
         temp_val = float(temperature)
         with self._lock:
-            if not self._enabled:
+            if self._prikladani_active or not self._enabled:
                 return None
 
             if self._manual_percent is not None:
@@ -390,7 +396,9 @@ class ServoDoorController:
 
             target_state = self._compute_state_locked(temp_val)
             if target_state != self._current_state:
-                self._move_to_percent_locked(STATE_TO_PERCENT[target_state])
+                moved = self._move_to_percent_locked(STATE_TO_PERCENT[target_state])
+                if not moved:
+                    self._current_state = target_state
             return target_state
 
     def set_manual_percent(
@@ -417,14 +425,61 @@ class ServoDoorController:
             raise ValueError(f"Neplatná poloha dvířek {pct} %. Povolené hodnoty jsou: 0, 25, 50, 100.")
 
         with self._lock:
+            self._prikladani_active = False
             self._manual_percent = pct
             self._move_to_percent_locked(pct, force=True)
             return self._current_state
+
+    def activate_prikladani(self) -> Optional[str]:
+        """Aktivuje režim přikládání: zavře dvířka (0°) a vypne řízení teplotou."""
+        with self._lock:
+            if self._prikladani_active:
+                return self._current_state
+            self._prikladani_active = True
+            self._enabled = False
+            self._manual_percent = None
+            self._move_to_percent_locked(0, force=True)
+            print("[servo] Režim PŘIKLÁDÁNÍ aktivován -> dvířka zavřena (0°), řízení teplotou deaktivováno.")
+            return self._current_state
+
+    def deactivate_prikladani(self, last_temperature: Optional[float] = None) -> Optional[str]:
+        """Ukončí režim přikládání: pouze obnoví řízení teplotou (polohu určí aktuální teplota)."""
+        with self._lock:
+            if not self._prikladani_active:
+                return self._current_state
+            self._prikladani_active = False
+            self._manual_percent = None
+            self._enabled = True
+            # Resetujeme _current_state, aby se při vyhodnocení aktuální teploty neuplatnila
+            # falešná hystereze z uměle vynuceného zavření; _current_percent zůstává 0.
+            self._current_state = None
+            print("[servo] Režim PŘIKLÁDÁNÍ ukončen -> obnoveno řízení teplotou.")
+
+        if last_temperature is not None:
+            return self.update_for_temperature(last_temperature)
+        return self.current_state
+
+    def toggle_prikladani(self, last_temperature: Optional[float] = None) -> bool:
+        """Přepne režim přikládání. Vrací True při aktivaci, False při ukončení."""
+        if self.prikladani_active:
+            self.deactivate_prikladani(last_temperature=last_temperature)
+            return False
+        self.activate_prikladani()
+        return True
+
+    def set_prikladani(self, active: bool, last_temperature: Optional[float] = None) -> bool:
+        """Nastaví režim přikládání na požadovaný stav."""
+        if active:
+            self.activate_prikladani()
+        else:
+            self.deactivate_prikladani(last_temperature=last_temperature)
+        return self.prikladani_active
 
     def set_enabled(self, enabled: bool) -> None:
         """Zapne nebo vypne automatické řízení dvířek (při zapnutí zruší ruční režim)."""
         with self._lock:
             self._enabled = bool(enabled)
+            self._prikladani_active = False
             if self._enabled:
                 self._manual_percent = None
         state_str = "ZAPNUTO" if bool(enabled) else "VYPNUTO"
@@ -445,21 +500,32 @@ class ServoDoorController:
     def get_status(self) -> Dict[str, Any]:
         """Vrátí kompletní slovník stavu řadiče dvířek (vhodný pro webové API)."""
         with self._lock:
-            if self._manual_percent is not None:
+            if self._prikladani_active:
+                mode = "prikladani"
+                label = "Přikládání (Zavřeno)"
+            elif self._manual_percent is not None:
                 mode = "manual"
+                if self._current_state is not None:
+                    label = STATE_LABELS.get(self._current_state, "Neznámý stav")
+                else:
+                    label = "Čeká na čidlo"
             elif self._enabled:
                 mode = "auto"
+                if self._current_state is not None:
+                    label = STATE_LABELS.get(self._current_state, "Neznámý stav")
+                else:
+                    label = "Čeká na čidlo"
             else:
                 mode = "off"
-
-            if self._current_state is not None:
-                label = STATE_LABELS.get(self._current_state, "Neznámý stav")
-            else:
-                label = "Čeká na čidlo"
+                if self._current_state is not None:
+                    label = STATE_LABELS.get(self._current_state, "Neznámý stav")
+                else:
+                    label = "Čeká na čidlo"
 
             return {
                 "enabled": self._enabled,
                 "mode": mode,
+                "prikladani_active": self._prikladani_active,
                 "manual_percent": self._manual_percent,
                 "temp_50": self.temp_50,
                 "temp_25": self.temp_25,

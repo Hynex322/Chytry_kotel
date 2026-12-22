@@ -20,6 +20,7 @@ from ServoControl import (
     DEFAULT_TEMP_50,
     DEFAULT_TEMP_CLOSED,
     PERCENT_TO_STATE,
+    STATE_CLOSED,
     STATE_LABELS,
     VALID_PERCENTS,
     load_servo_settings,
@@ -94,6 +95,7 @@ def _ensure_servo_state():
         server_servo_state = {
             "enabled": True,
             "mode": "auto",
+            "prikladani_active": False,
             "manual_percent": None,
             "temp_50": settings["temp_50"],
             "temp_25": settings["temp_25"],
@@ -110,17 +112,26 @@ def _ensure_servo_state():
 def _servo_state_payload():
     state = _ensure_servo_state()
     enabled = bool(state.get("enabled", True))
+    prikladani_active = bool(state.get("prikladani_active", False))
     raw_manual = state.get("manual_percent", None)
     manual_percent = int(raw_manual) if raw_manual is not None else None
     if manual_percent is not None and manual_percent not in VALID_PERCENTS:
         manual_percent = None
 
-    mode = "manual" if manual_percent is not None else ("auto" if enabled else "off")
+    if prikladani_active:
+        mode = "prikladani"
+    elif manual_percent is not None:
+        mode = "manual"
+    elif enabled:
+        mode = "auto"
+    else:
+        mode = "off"
     current_percent = state.get("current_percent", None)
     current_angle = state.get("current_angle", None)
     return {
         "enabled": enabled,
         "mode": mode,
+        "prikladani_active": prikladani_active,
         "manual_percent": manual_percent,
         "temp_50": float(state.get("temp_50", DEFAULT_TEMP_50)),
         "temp_25": float(state.get("temp_25", DEFAULT_TEMP_25)),
@@ -157,6 +168,7 @@ def index():
         kasa_toggleable_thermostats=list(TOGGLEABLE_THERMOSTATS),
         servo_enabled=servo_payload["enabled"],
         servo_mode=servo_payload["mode"],
+        servo_prikladani_active=servo_payload["prikladani_active"],
         servo_manual_percent=servo_payload["manual_percent"],
         servo_temp_50=servo_payload["temp_50"],
         servo_temp_25=servo_payload["temp_25"],
@@ -273,6 +285,7 @@ def api_servo_toggle():
     else:
         desired = not bool(state.get("enabled", True))
     state["enabled"] = desired
+    state["prikladani_active"] = False
     if desired:
         state["manual_percent"] = None
         state["mode"] = "auto"
@@ -320,6 +333,7 @@ def api_servo_position():
     mode_raw = str(data.get("mode") or "").strip().lower()
     raw_pct = data.get("percent")
     if mode_raw == "auto" or ("percent" in data and raw_pct is None) or str(raw_pct or "").strip().lower() == "auto":
+        state["prikladani_active"] = False
         state["manual_percent"] = None
         state["mode"] = "auto" if bool(state.get("enabled", True)) else "off"
         return jsonify(_servo_state_payload())
@@ -338,12 +352,39 @@ def api_servo_position():
         return jsonify({"error": f"Neplatná poloha {pct} %. Povolené hodnoty jsou: 0, 25, 50, 100."}), 400
 
     target_state = PERCENT_TO_STATE[pct]
+    state["prikladani_active"] = False
     state["manual_percent"] = pct
     state["mode"] = "manual"
     state["current_percent"] = pct
     state["current_state"] = target_state
     state["current_angle"] = percent_to_angle(pct)
     state["label"] = STATE_LABELS[target_state]
+    return jsonify(_servo_state_payload())
+
+
+@app.route("/api/servo/prikladani", methods=["POST"])
+def api_servo_prikladani():
+    state = _ensure_servo_state()
+    data = request.get_json(silent=True) or {}
+    if "active" in data:
+        desired = bool(data["active"])
+    else:
+        desired = not bool(state.get("prikladani_active", False))
+
+    if desired:
+        state["prikladani_active"] = True
+        state["enabled"] = False
+        state["manual_percent"] = None
+        state["mode"] = "prikladani"
+        state["current_percent"] = 0
+        state["current_state"] = STATE_CLOSED
+        state["current_angle"] = 0.0
+        state["label"] = "Přikládání (Zavřeno)"
+    else:
+        state["prikladani_active"] = False
+        state["enabled"] = True
+        state["manual_percent"] = None
+        state["mode"] = "auto"
     return jsonify(_servo_state_payload())
 
 
