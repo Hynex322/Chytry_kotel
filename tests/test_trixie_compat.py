@@ -33,6 +33,7 @@ class TestTrixieCompatibility(unittest.TestCase):
             "python-kasa",
             "safe.directory",
             "dtoverlay=w1-gpio",
+            "dtoverlay=pwm,pin=18,func=2",
             "/etc/kotel/kasa_config.json",
             "/etc/systemd/system/kotel.service",
             "systemctl enable kotel.service",

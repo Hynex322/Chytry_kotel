@@ -57,7 +57,7 @@ if ! sudo git config --global --get-all safe.directory 2>/dev/null | grep -Fxq "
     echo "[OK] Přidáno Git safe.directory pro root: $PROJECT_DIR"
 fi
 
-echo "=== 3/7 Povolení 1-Wire (DS18B20) v $BOOT_CFG ==="
+echo "=== 3/7 Povolení 1-Wire (DS18B20) a hardwarového PWM (GPIO 18) v $BOOT_CFG ==="
 if [ -f "$BOOT_CFG" ]; then
     if grep -Eq '^[[:space:]]*dtoverlay=w1-gpio' "$BOOT_CFG"; then
         echo "[OK] 1-Wire (dtoverlay=w1-gpio) je již povoleno v $BOOT_CFG."
@@ -66,8 +66,16 @@ if [ -f "$BOOT_CFG" ]; then
         echo "[OK] Přidán řádek 'dtoverlay=w1-gpio' do $BOOT_CFG (bude vyžadován restart)."
         REBOOT_REQUIRED=1
     fi
+
+    if grep -Eq '^[[:space:]]*dtoverlay=pwm,pin=18,func=2' "$BOOT_CFG"; then
+        echo "[OK] Hardwarové PWM (dtoverlay=pwm,pin=18,func=2) je již povoleno v $BOOT_CFG."
+    else
+        echo "dtoverlay=pwm,pin=18,func=2" | sudo tee -a "$BOOT_CFG" >/dev/null
+        echo "[OK] Přidán řádek 'dtoverlay=pwm,pin=18,func=2' do $BOOT_CFG (bude vyžadován restart)."
+        REBOOT_REQUIRED=1
+    fi
 else
-    echo "[INFO] Soubor $BOOT_CFG nebyl nalezen (přeskakuji kontrolu 1-Wire)."
+    echo "[INFO] Soubor $BOOT_CFG nebyl nalezen (přeskakuji kontrolu 1-Wire a PWM)."
 fi
 
 if [ -d "/sys/bus/w1/devices" ]; then

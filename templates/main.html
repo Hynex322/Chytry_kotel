@@ -390,6 +390,12 @@
                 gap: 10px 10px;
                 margin-bottom: 12px;
             }
+            .servo-angles {
+                display: grid;
+                grid-template-columns: repeat(2, 1fr);
+                gap: 10px 10px;
+                margin-bottom: 12px;
+            }
             .servo-manual {
                 margin-top: 14px;
             }
@@ -758,8 +764,32 @@
                                 value="{{ servo_temp_closed|default(83.0) }}">
                         </label>
                     </div>
+                    <div class="servo-angles">
+                        <label class="kasa-field" for="servo-angle-closed-input">
+                            Úhel Zavřeno 0 % (°)
+                            <input
+                                id="servo-angle-closed-input"
+                                type="number"
+                                step="1"
+                                min="0"
+                                max="180"
+                                oninput="markServoThresholdsDirty()"
+                                value="{{ servo_angle_closed|default(180.0) }}">
+                        </label>
+                        <label class="kasa-field" for="servo-angle-open-input">
+                            Úhel Otevřeno 100 % (°)
+                            <input
+                                id="servo-angle-open-input"
+                                type="number"
+                                step="1"
+                                min="0"
+                                max="180"
+                                oninput="markServoThresholdsDirty()"
+                                value="{{ servo_angle_open|default(0.0) }}">
+                        </label>
+                    </div>
                     <button type="button" id="servo-save-btn" class="kasa-save-btn" onclick="saveServoThresholds()">
-                        Uložit prahy dvířek
+                        Uložit prahy a úhly dvířek
                     </button>
                     <div class="servo-manual">
                         <p class="servo-manual-title">Ruční test polohy dvířek:</p>
@@ -1067,7 +1097,9 @@
         var SERVO_THRESHOLD_INPUT_IDS = [
             "servo-temp-50-input",
             "servo-temp-25-input",
-            "servo-temp-closed-input"
+            "servo-temp-closed-input",
+            "servo-angle-closed-input",
+            "servo-angle-open-input"
         ];
 
         function markServoThresholdsDirty()
@@ -1130,7 +1162,9 @@
                 var servoInputMap = [
                     ["servo-temp-50-input", data.temp_50],
                     ["servo-temp-25-input", data.temp_25],
-                    ["servo-temp-closed-input", data.temp_closed]
+                    ["servo-temp-closed-input", data.temp_closed],
+                    ["servo-angle-closed-input", data.angle_closed],
+                    ["servo-angle-open-input", data.angle_open]
                 ];
                 for (var i = 0; i < servoInputMap.length; i++) {
                     var val = servoInputMap[i][1];
@@ -1204,13 +1238,19 @@
             var t50 = parseFloat(String(document.getElementById("servo-temp-50-input").value).replace(",", "."));
             var t25 = parseFloat(String(document.getElementById("servo-temp-25-input").value).replace(",", "."));
             var tClosed = parseFloat(String(document.getElementById("servo-temp-closed-input").value).replace(",", "."));
+            var angleClosed = parseFloat(String(document.getElementById("servo-angle-closed-input").value).replace(",", "."));
+            var angleOpen = parseFloat(String(document.getElementById("servo-angle-open-input").value).replace(",", "."));
 
-            if (isNaN(t50) || isNaN(t25) || isNaN(tClosed)) {
-                setServoFeedback("Zadejte platné číselné hodnoty všech 3 prahů dvířek.", true);
+            if (isNaN(t50) || isNaN(t25) || isNaN(tClosed) || isNaN(angleClosed) || isNaN(angleOpen)) {
+                setServoFeedback("Zadejte platné číselné hodnoty všech prahů a úhlů dvířek.", true);
                 return;
             }
             if (!(t50 < t25 && t25 < tClosed)) {
                 setServoFeedback("Musí platit: práh 50 % < práh 25 % < práh Zavřeno.", true);
+                return;
+            }
+            if (angleClosed < 0 || angleClosed > 180 || angleOpen < 0 || angleOpen > 180 || angleClosed === angleOpen) {
+                setServoFeedback("Úhly musí být v rozsahu 0–180° a musí se lišit.", true);
                 return;
             }
 
@@ -1220,7 +1260,9 @@
                 body: JSON.stringify({
                     temp_50: t50,
                     temp_25: t25,
-                    temp_closed: tClosed
+                    temp_closed: tClosed,
+                    angle_closed: angleClosed,
+                    angle_open: angleOpen
                 })
             })
                 .then(function(resp) {
@@ -1230,18 +1272,18 @@
                 })
                 .then(function(res) {
                     if (!res.ok) {
-                        setServoFeedback((res.body && res.body.error) || "Chyba uložení prahů dvířek.", true);
+                        setServoFeedback((res.body && res.body.error) || "Chyba uložení nastavení dvířek.", true);
                         return;
                     }
                     applyServoStateToUI(res.body, true);
                     setServoFeedback(
-                        "Uloženo (50 %: " + res.body.temp_50 + " / 25 %: " +
-                        res.body.temp_25 + " / Zavřeno: " + res.body.temp_closed + " °C).",
+                        "Uloženo (" + res.body.temp_50 + " / " + res.body.temp_25 + " / " + res.body.temp_closed +
+                        " °C, 0 %=" + res.body.angle_closed + "°, 100 %=" + res.body.angle_open + "°).",
                         false
                     );
                 })
                 .catch(function() {
-                    setServoFeedback("Nepodařilo se uložit prahové teploty dvířek.", true);
+                    setServoFeedback("Nepodařilo se uložit nastavení dvířek.", true);
                 });
         }
 
@@ -1293,7 +1335,7 @@
                     applyServoStateToUI(data, false);
                     setServoFeedback(
                         data.prikladani_active
-                            ? "Režim Přikládání aktivován: dvířka zavřena (0°)."
+                            ? "Režim Přikládání aktivován: dvířka zavřena."
                             : "Režim Přikládání ukončen: obnoveno automatické řízení.",
                         false
                     );

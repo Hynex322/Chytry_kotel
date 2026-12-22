@@ -15,6 +15,8 @@ from KasaControl import (
     save_kasa_settings,
 )
 from ServoControl import (
+    DEFAULT_ANGLE_CLOSED,
+    DEFAULT_ANGLE_OPEN,
     DEFAULT_SERVO_PIN,
     DEFAULT_TEMP_25,
     DEFAULT_TEMP_50,
@@ -106,6 +108,9 @@ def _ensure_servo_state():
             "temp_50": settings["temp_50"],
             "temp_25": settings["temp_25"],
             "temp_closed": settings["temp_closed"],
+            "angle_closed": settings["angle_closed"],
+            "angle_open": settings["angle_open"],
+            "pwm_backend": "uninitialized",
             "current_state": None,
             "current_percent": None,
             "current_angle": None,
@@ -142,6 +147,9 @@ def _servo_state_payload():
         "temp_50": float(state.get("temp_50", DEFAULT_TEMP_50)),
         "temp_25": float(state.get("temp_25", DEFAULT_TEMP_25)),
         "temp_closed": float(state.get("temp_closed", DEFAULT_TEMP_CLOSED)),
+        "angle_closed": float(state.get("angle_closed", DEFAULT_ANGLE_CLOSED)),
+        "angle_open": float(state.get("angle_open", DEFAULT_ANGLE_OPEN)),
+        "pwm_backend": str(state.get("pwm_backend") or "uninitialized"),
         "current_state": state.get("current_state", None),
         "current_percent": int(current_percent) if current_percent is not None else None,
         "current_angle": float(current_angle) if current_angle is not None else None,
@@ -181,6 +189,9 @@ def index():
         servo_temp_50=servo_payload["temp_50"],
         servo_temp_25=servo_payload["temp_25"],
         servo_temp_closed=servo_payload["temp_closed"],
+        servo_angle_closed=servo_payload["angle_closed"],
+        servo_angle_open=servo_payload["angle_open"],
+        servo_pwm_backend=servo_payload["pwm_backend"],
         servo_label=servo_payload["label"],
         servo_percent=servo_payload["current_percent"],
     )
@@ -312,12 +323,16 @@ def api_servo_thresholds():
     t50_raw = data.get("temp_50")
     t25_raw = data.get("temp_25")
     tclosed_raw = data.get("temp_closed")
+    angle_closed_raw = data.get("angle_closed", state.get("angle_closed", DEFAULT_ANGLE_CLOSED))
+    angle_open_raw = data.get("angle_open", state.get("angle_open", DEFAULT_ANGLE_OPEN))
 
     try:
         saved, _ = save_servo_settings(
             t50_raw,
             t25_raw,
             tclosed_raw,
+            angle_closed=angle_closed_raw,
+            angle_open=angle_open_raw,
             settings_path=server_servo_settings_path,
         )
     except ValueError as exc:
@@ -328,6 +343,8 @@ def api_servo_thresholds():
     state["temp_50"] = saved["temp_50"]
     state["temp_25"] = saved["temp_25"]
     state["temp_closed"] = saved["temp_closed"]
+    state["angle_closed"] = saved["angle_closed"]
+    state["angle_open"] = saved["angle_open"]
     return jsonify(_servo_state_payload())
 
 
@@ -365,7 +382,11 @@ def api_servo_position():
     state["mode"] = "manual"
     state["current_percent"] = pct
     state["current_state"] = target_state
-    state["current_angle"] = percent_to_angle(pct)
+    state["current_angle"] = percent_to_angle(
+        pct,
+        angle_closed=state.get("angle_closed", DEFAULT_ANGLE_CLOSED),
+        angle_open=state.get("angle_open", DEFAULT_ANGLE_OPEN),
+    )
     state["label"] = STATE_LABELS[target_state]
     return jsonify(_servo_state_payload())
 
@@ -386,7 +407,11 @@ def api_servo_prikladani():
         state["mode"] = "prikladani"
         state["current_percent"] = 0
         state["current_state"] = STATE_CLOSED
-        state["current_angle"] = 0.0
+        state["current_angle"] = percent_to_angle(
+            0,
+            angle_closed=state.get("angle_closed", DEFAULT_ANGLE_CLOSED),
+            angle_open=state.get("angle_open", DEFAULT_ANGLE_OPEN),
+        )
         state["label"] = "Přikládání (Zavřeno)"
     else:
         state["prikladani_active"] = False

@@ -193,8 +193,8 @@ def init_shared_state():
         temp_25=saved_servo_settings["temp_25"],
         temp_closed=saved_servo_settings["temp_closed"],
         hysteresis=SERVO_HYSTERESIS,
-        angle_closed=SERVO_ANGLE_CLOSED,
-        angle_open=SERVO_ANGLE_OPEN,
+        angle_closed=saved_servo_settings["angle_closed"],
+        angle_open=saved_servo_settings["angle_open"],
         enabled=True,
         setup_gpio=False,
     )
@@ -289,7 +289,7 @@ def _publish_servo_state():
 
 
 def sync_servo_state(last_temperature=None):
-    """Synchronizuje přepínač, 3 prahy, režim přikládání a ruční polohu serva z webu do řadiče."""
+    """Synchronizuje přepínač, 3 prahy, úhly, režim přikládání a ruční polohu serva z webu do řadiče."""
     if servo_controller is None or servo_state is None:
         return
 
@@ -303,6 +303,8 @@ def sync_servo_state(last_temperature=None):
         t50 = float(servo_state.get("temp_50", servo_controller.temp_50))
         t25 = float(servo_state.get("temp_25", servo_controller.temp_25))
         tclosed = float(servo_state.get("temp_closed", servo_controller.temp_closed))
+        angle_closed = float(servo_state.get("angle_closed", servo_controller.angle_closed))
+        angle_open = float(servo_state.get("angle_open", servo_controller.angle_open))
     except Exception:
         return
 
@@ -311,11 +313,15 @@ def sync_servo_state(last_temperature=None):
         or servo_controller.temp_25 != t25
         or servo_controller.temp_closed != tclosed
     )
+    angles_changed = (
+        servo_controller.angle_closed != angle_closed
+        or servo_controller.angle_open != angle_open
+    )
     enabled_changed = servo_controller.enabled != enabled
     prikladani_changed = servo_controller.prikladani_active != prikladani_active
     manual_changed = servo_controller.manual_percent != manual_percent
 
-    if not (thresholds_changed or enabled_changed or prikladani_changed or manual_changed):
+    if not (thresholds_changed or angles_changed or enabled_changed or prikladani_changed or manual_changed):
         return
 
     if thresholds_changed:
@@ -323,6 +329,14 @@ def sync_servo_state(last_temperature=None):
             servo_controller.set_thresholds(t50, t25, tclosed)
         except ValueError as exc:
             print(f"[servo][warn] Neplatné prahy dvířek ze sdíleného stavu: {exc}")
+
+    if angles_changed:
+        try:
+            # Pokud se zároveň mění i ruční poloha nebo přikládání, pohne servo až následující krok.
+            should_reapply = not (prikladani_changed or manual_changed)
+            servo_controller.set_angles(angle_closed, angle_open, reapply=should_reapply)
+        except ValueError as exc:
+            print(f"[servo][warn] Neplatné úhly dvířek ze sdíleného stavu: {exc}")
 
     if prikladani_changed:
         if prikladani_active:
