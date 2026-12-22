@@ -116,6 +116,7 @@ def _ensure_servo_state():
             "current_angle": None,
             "label": "Čeká na čidlo",
             "gpio_pin": DEFAULT_SERVO_PIN,
+            "shutdown_requested": False,
         }
     return server_servo_state
 
@@ -436,18 +437,19 @@ def maxTemp():
 def avgTemp():
     return str(server_averageTemp.value)
     
-def _schedule_power_action(action):
-    """Naplánuje restart nebo vypnutí za 1 s přes systemd (kompatibilní s Raspberry Pi OS Trixie)."""
+def _schedule_power_action(action, delay=1):
+    """Naplánuje restart nebo vypnutí za ``delay`` s přes systemd (kompatibilní s Raspberry Pi OS Trixie)."""
     if not sys.platform.startswith("linux"):
         print(f"[SERVER] Simulace akce napájení ({action}) mimo Linux.")
         return
 
+    delay_s = max(1, int(delay))
     use_sudo = hasattr(os, "geteuid") and os.geteuid() != 0
     prefix = "sudo -n " if use_sudo else ""
     if action == "reboot":
-        cmd = f"sleep 1 && ({prefix}systemctl reboot || {prefix}reboot)"
+        cmd = f"sleep {delay_s} && ({prefix}systemctl reboot || {prefix}reboot)"
     else:
-        cmd = f"sleep 1 && ({prefix}systemctl poweroff || {prefix}shutdown -h now)"
+        cmd = f"sleep {delay_s} && ({prefix}systemctl poweroff || {prefix}shutdown -h now)"
     subprocess.Popen(["/bin/sh", "-c", cmd], start_new_session=True)
 
 
@@ -475,7 +477,18 @@ def update():
 
 @app.route("/shutdown")
 def shutdown_server():
-    _schedule_power_action("poweroff")
+    state = _ensure_servo_state()
+    state["shutdown_requested"] = True
+    state["current_percent"] = 0
+    state["current_state"] = STATE_CLOSED
+    state["current_angle"] = percent_to_angle(
+        0,
+        angle_closed=state.get("angle_closed", DEFAULT_ANGLE_CLOSED),
+        angle_open=state.get("angle_open", DEFAULT_ANGLE_OPEN),
+    )
+    state["label"] = STATE_LABELS[STATE_CLOSED]
+    # Záložní vypnutí po 8 s, aby Main.ShutDown() stihl dvířka uzavřít a čistě vypnout
+    _schedule_power_action("poweroff", delay=8)
     return redirect("/")
 
 def run(

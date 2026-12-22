@@ -617,6 +617,16 @@ class ServoDoorController:
             )
             return self._current_state
 
+    def close_door(self) -> Optional[str]:
+        """Bezpečně uzavře dvířka (0 %) a vypne automatické řízení (např. před vypnutím)."""
+        with self._lock:
+            self._enabled = False
+            self._manual_percent = None
+            self._prikladani_active = False
+            self._move_to_percent_locked(0, force=True)
+            print(f"[servo] Dvířka uzavřena před vypnutím ({self.angle_closed:.0f}°).")
+            return self._current_state
+
     def deactivate_prikladani(self, last_temperature: Optional[float] = None) -> Optional[str]:
         """Ukončí režim přikládání: pouze obnoví řízení teplotou (polohu určí aktuální teplota)."""
         with self._lock:

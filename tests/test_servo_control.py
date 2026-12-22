@@ -684,5 +684,168 @@ class TestServoPrikladaniButtonAndWeb(unittest.TestCase):
                     Main.cleanup_system()
 
 
+class TestServoShutdownAndReboot(unittest.TestCase):
+    def test_shutdown_closes_door_before_cleanup_and_poweroff(self):
+        fake_gpio, _ = _make_fake_gpio()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kasa_settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            servo_settings_path = os.path.join(tmpdir, "servo_settings.json")
+            call_order = []
+
+            with mock.patch.object(Main, "GPIO", fake_gpio), \
+                 mock.patch.object(ServoControl, "GPIO", fake_gpio), \
+                 mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"), \
+                 mock.patch.object(Main, "KASA_SETTINGS_PATH", kasa_settings_path), \
+                 mock.patch.object(Main, "SERVO_SETTINGS_PATH", servo_settings_path), \
+                 mock.patch.object(Main, "bar", mock.MagicMock()), \
+                 mock.patch.object(Main, "_run_power_action", side_effect=lambda a: call_order.append(("power", a))):
+                Main._stop_event.clear()
+                Main.init_shared_state()
+                Main.servo_controller.settle_time = 0.0
+                Main.servo_controller.update_for_temperature(50.0)
+                Main._publish_servo_state()
+                self.assertEqual(Main.servo_controller.current_percent, 100)
+
+                orig_close = Main.servo_controller.close_door
+                orig_cleanup = Main.cleanup_system
+
+                def tracked_close():
+                    res = orig_close()
+                    call_order.append(("close", Main.servo_controller.current_percent))
+                    return res
+
+                def tracked_cleanup():
+                    call_order.append(("cleanup", None))
+                    return orig_cleanup()
+
+                with mock.patch.object(Main.servo_controller, "close_door", side_effect=tracked_close), \
+                     mock.patch.object(Main, "cleanup_system", side_effect=tracked_cleanup):
+                    Main.ShutDown()
+
+                self.assertEqual(Main.servo_controller.current_percent, 0)
+                self.assertEqual(Main.servo_controller.current_angle, 180.0)
+                self.assertFalse(Main.servo_controller.enabled)
+                self.assertEqual(
+                    call_order,
+                    [("close", 0), ("cleanup", None), ("power", "poweroff")],
+                )
+
+    def test_hw_button_long_press_closes_door_via_shutdown(self):
+        fake_gpio, _ = _make_fake_gpio()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kasa_settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            servo_settings_path = os.path.join(tmpdir, "servo_settings.json")
+            with mock.patch.object(Main, "GPIO", fake_gpio), \
+                 mock.patch.object(ServoControl, "GPIO", fake_gpio), \
+                 mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"), \
+                 mock.patch.object(Main, "KASA_SETTINGS_PATH", kasa_settings_path), \
+                 mock.patch.object(Main, "SERVO_SETTINGS_PATH", servo_settings_path), \
+                 mock.patch.object(Main, "Stop_alarm"), \
+                 mock.patch.object(Main, "bar", mock.MagicMock()), \
+                 mock.patch.object(Main, "_run_power_action") as power_mock:
+                Main._stop_event.clear()
+                Main.init_shared_state()
+                Main.servo_controller.settle_time = 0.0
+                Main.siren_ontime = 0
+                Main.servo_controller.update_for_temperature(50.0)
+                self.assertEqual(Main.servo_controller.current_percent, 100)
+
+                pressed_for, should_exit = Main.process_button_tick(
+                    True, Main.press_for_turnoff - 1, last_temperature=50.0
+                )
+                self.assertTrue(should_exit)
+                self.assertEqual(pressed_for, Main.press_for_turnoff)
+                self.assertEqual(Main.servo_controller.current_percent, 0)
+                self.assertEqual(Main.servo_controller.current_angle, 180.0)
+                power_mock.assert_called_once_with("poweroff")
+
+    def test_web_shutdown_requests_close_with_fallback_delay(self):
+        fake_gpio, _ = _make_fake_gpio()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kasa_settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            servo_settings_path = os.path.join(tmpdir, "servo_settings.json")
+            with mock.patch.object(Main, "GPIO", fake_gpio), \
+                 mock.patch.object(ServoControl, "GPIO", fake_gpio), \
+                 mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"), \
+                 mock.patch.object(Main, "KASA_SETTINGS_PATH", kasa_settings_path), \
+                 mock.patch.object(Main, "SERVO_SETTINGS_PATH", servo_settings_path), \
+                 mock.patch.object(Main, "bar", mock.MagicMock()), \
+                 mock.patch.object(Main, "_run_power_action") as power_mock:
+                Main._stop_event.clear()
+                Main.init_shared_state()
+                Main.servo_controller.settle_time = 0.0
+                try:
+                    Server.server_servo_state = Main.servo_state
+                    Server.server_servo_settings_path = servo_settings_path
+                    Main.servo_controller.update_for_temperature(50.0)
+                    Main._publish_servo_state()
+                    self.assertFalse(Main.is_shutdown_requested())
+
+                    client = Server.app.test_client()
+                    with mock.patch.object(Server, "_schedule_power_action") as sched_mock:
+                        resp = client.get("/shutdown")
+                        self.assertEqual(resp.status_code, 302)
+                        sched_mock.assert_called_once_with("poweroff", delay=8)
+
+                    self.assertTrue(Main.is_shutdown_requested())
+                    self.assertEqual(Main.servo_state["current_percent"], 0)
+                    self.assertEqual(Main.servo_state["current_angle"], 180.0)
+
+                    Main.ShutDown()
+                    self.assertEqual(Main.servo_controller.current_percent, 0)
+                    power_mock.assert_called_once_with("poweroff")
+                finally:
+                    Server.server_servo_state = None
+                    Server.server_servo_settings_path = None
+                    Main.cleanup_system()
+
+    def test_reboot_and_web_reboot_preserve_door_state(self):
+        fake_gpio, fake_pwm = _make_fake_gpio()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kasa_settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            servo_settings_path = os.path.join(tmpdir, "servo_settings.json")
+            with mock.patch.object(Main, "GPIO", fake_gpio), \
+                 mock.patch.object(ServoControl, "GPIO", fake_gpio), \
+                 mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"), \
+                 mock.patch.object(Main, "KASA_SETTINGS_PATH", kasa_settings_path), \
+                 mock.patch.object(Main, "SERVO_SETTINGS_PATH", servo_settings_path), \
+                 mock.patch.object(Main, "bar", mock.MagicMock()), \
+                 mock.patch.object(Main, "_run_power_action") as power_mock:
+                Main._stop_event.clear()
+                Main.init_shared_state()
+                Main.servo_controller.settle_time = 0.0
+                try:
+                    Server.server_servo_state = Main.servo_state
+                    Server.server_servo_settings_path = servo_settings_path
+                    Main.servo_controller.update_for_temperature(50.0)
+                    Main._publish_servo_state()
+                    self.assertEqual(Main.servo_controller.current_percent, 100)
+
+                    # Web /reboot nesmí nastavit shutdown_requested ani pohnout servem
+                    client = Server.app.test_client()
+                    fake_pwm.ChangeDutyCycle.reset_mock()
+                    with mock.patch.object(Server, "_schedule_power_action") as sched_mock:
+                        resp = client.get("/reboot")
+                        self.assertEqual(resp.status_code, 200)
+                        sched_mock.assert_called_once_with("reboot")
+
+                    self.assertFalse(Main.is_shutdown_requested())
+                    self.assertEqual(Main.servo_state["current_percent"], 100)
+                    fake_pwm.ChangeDutyCycle.assert_not_called()
+
+                    # Main.Reboot() nesmí zavřít dvířka (může jen uvolnit PWM přes cleanup_system)
+                    with mock.patch.object(Main.servo_controller, "close_door") as close_mock:
+                        Main.Reboot()
+                        close_mock.assert_not_called()
+
+                    self.assertEqual(Main.servo_controller.current_percent, 100)
+                    self.assertTrue(Main.servo_controller.enabled)
+                    power_mock.assert_called_once_with("reboot")
+                finally:
+                    Server.server_servo_state = None
+                    Server.server_servo_settings_path = None
+                    Main.cleanup_system()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -215,7 +215,7 @@ def init_shared_state():
         "hub_connected": hub_status["hub_connected"],
         "hub_error": hub_status["hub_error"],
     })
-    servo_state = manager.dict(servo_controller.get_status())
+    servo_state = manager.dict({**servo_controller.get_status(), "shutdown_requested": False})
 
     # definice jak casto se spusti ulozeni prumerne teploty
     schedule.clear()
@@ -286,6 +286,16 @@ def _publish_servo_state():
         servo_state.update(servo_controller.get_status())
     except Exception:
         pass
+
+
+def is_shutdown_requested():
+    """Zjistí, zda webové rozhraní požádalo o vypnutí přes /shutdown."""
+    if servo_state is None:
+        return False
+    try:
+        return bool(servo_state.get("shutdown_requested", False))
+    except Exception:
+        return False
 
 
 def sync_servo_state(last_temperature=None):
@@ -497,6 +507,12 @@ def process_button_tick(is_pressed, pressed_for, last_temperature=None):
     
 def ShutDown():
     print("[log]", "Shutting down")
+    if servo_controller is not None:
+        try:
+            servo_controller.close_door()
+            _publish_servo_state()
+        except Exception as exc:
+            print(f"[servo][warn] Nepodařilo se zavřít dvířka před vypnutím: {exc}")
     if kasa_controller is not None:
         kasa_controller.stop()
     if bar is not None:
@@ -705,6 +721,9 @@ def main():
         for tick in range(int(check_delay / .1)):
             if _stop_event.is_set():
                 return
+            if is_shutdown_requested():
+                ShutDown()
+                return
             if tick % 10 == 0:
                 sync_kasa_state(last_temperature=temperature)
                 sync_servo_state(last_temperature=temperature)
@@ -747,8 +766,11 @@ def main():
     
         if KontrolaVypnuti(history, 6, roztopen_kotel):
             print("vypinam kotel")
-            if _stop_event.wait(220.0):  # zpozdeni kdyby se nekde stala chyba
-                return
+            for _ in range(220):  # zpozdeni kdyby se nekde stala chyba
+                if _stop_event.wait(1.0):
+                    return
+                if is_shutdown_requested():
+                    break
             ShutDown()
             return
 
