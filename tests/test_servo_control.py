@@ -212,6 +212,12 @@ class TestServoDoorController(unittest.TestCase):
                 written_events.append((filename, value))
                 return orig_write(self_pwm, filename, value)
 
+            sleeps = []
+
+            def spy_sleep(seconds):
+                written_events.append(("sleep", round(seconds, 4)))
+                sleeps.append(round(seconds, 4))
+
             ctrl = ServoControl.ServoDoorController(
                 pin=18,
                 settle_time=0.0,
@@ -221,7 +227,8 @@ class TestServoDoorController(unittest.TestCase):
                 pwm_channel=0,
             )
 
-            with mock.patch.object(ServoControl.SysfsHardwarePWM, "_write", spy_write):
+            with mock.patch.object(ServoControl.SysfsHardwarePWM, "_write", spy_write), \
+                 mock.patch.object(ServoControl.time, "sleep", side_effect=spy_sleep):
                 # 100 % -> 0° -> 4.0 % -> 800000 ns
                 ctrl.update_for_temperature(40.0)
                 self.assertEqual(ctrl.get_status()["pwm_backend"], "hardware")
@@ -230,8 +237,11 @@ class TestServoDoorController(unittest.TestCase):
                     [
                         ("enable", "0"),
                         ("period", "20000000"),
+                        ("duty_cycle", "0"),
                         ("duty_cycle", "800000"),
                         ("enable", "1"),
+                        ("duty_cycle", "0"),
+                        ("sleep", 0.03),
                         ("enable", "0"),
                     ],
                 )
@@ -241,7 +251,13 @@ class TestServoDoorController(unittest.TestCase):
                 ctrl.update_for_temperature(70.0)
                 self.assertEqual(
                     written_events,
-                    [("duty_cycle", "1500000"), ("enable", "1"), ("enable", "0")],
+                    [
+                        ("duty_cycle", "1500000"),
+                        ("enable", "1"),
+                        ("duty_cycle", "0"),
+                        ("sleep", 0.03),
+                        ("enable", "0"),
+                    ],
                 )
 
                 # 25 % -> 135° -> 9.25 % -> 1850000 ns
@@ -249,7 +265,13 @@ class TestServoDoorController(unittest.TestCase):
                 ctrl.update_for_temperature(78.0)
                 self.assertEqual(
                     written_events,
-                    [("duty_cycle", "1850000"), ("enable", "1"), ("enable", "0")],
+                    [
+                        ("duty_cycle", "1850000"),
+                        ("enable", "1"),
+                        ("duty_cycle", "0"),
+                        ("sleep", 0.03),
+                        ("enable", "0"),
+                    ],
                 )
 
                 # 0 % -> 180° -> 11.0 % -> 2200000 ns
@@ -257,10 +279,19 @@ class TestServoDoorController(unittest.TestCase):
                 ctrl.update_for_temperature(85.0)
                 self.assertEqual(
                     written_events,
-                    [("duty_cycle", "2200000"), ("enable", "1"), ("enable", "0")],
+                    [
+                        ("duty_cycle", "2200000"),
+                        ("enable", "1"),
+                        ("duty_cycle", "0"),
+                        ("sleep", 0.03),
+                        ("enable", "0"),
+                    ],
                 )
 
+                # Cleanup při již vypnutém PWM zbytečně nečeká
+                sleeps.clear()
                 ctrl.cleanup()
+                self.assertEqual(sleeps, [])
                 self.assertEqual(ctrl.get_status()["pwm_backend"], "uninitialized")
                 with open(os.path.join(pwm_dir, "enable"), "r", encoding="utf-8") as fh:
                     self.assertEqual(fh.read(), "0")
@@ -395,6 +426,9 @@ class TestServoWebAPIAndMainSync(unittest.TestCase):
                     self.assertEqual(resp_home.status_code, 200)
                     html = resp_home.get_data(as_text=True)
                     self.assertIn('id="servo-status-label"', html)
+                    self.assertIn('id="servo-visual"', html)
+                    self.assertIn('id="servo-door-flap"', html)
+                    self.assertIn('id="servo-gauge-fill"', html)
                     self.assertIn('id="servo-toggle-input"', html)
                     self.assertIn('id="servo-temp-50-input"', html)
                     self.assertIn('id="servo-temp-25-input"', html)

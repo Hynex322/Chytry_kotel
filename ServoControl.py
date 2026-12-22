@@ -272,6 +272,7 @@ class SysfsHardwarePWM:
         channel: int = 0,
         frequency: int = DEFAULT_PWM_FREQUENCY,
         sysfs_base: str = DEFAULT_PWM_SYSFS_BASE,
+        detach_delay: Optional[float] = None,
     ) -> None:
         self.chip = int(chip)
         self.channel = int(channel)
@@ -279,6 +280,12 @@ class SysfsHardwarePWM:
         self.period_ns = int(round(1_000_000_000 / float(self.frequency)))
         self.chip_path = os.path.join(sysfs_base, f"pwmchip{self.chip}")
         self.pwm_path = os.path.join(self.chip_path, f"pwm{self.channel}")
+        self.detach_delay = (
+            round((self.period_ns / 1_000_000_000.0) * 1.5, 4)
+            if detach_delay is None
+            else max(0.0, float(detach_delay))
+        )
+        self._enabled = False
 
     @staticmethod
     def is_available(sysfs_base: str = DEFAULT_PWM_SYSFS_BASE, chip: int = 0) -> bool:
@@ -307,6 +314,8 @@ class SysfsHardwarePWM:
 
         self._write("enable", "0")
         self._write("period", str(self.period_ns))
+        self._write("duty_cycle", "0")
+        self._enabled = False
 
     def start(self, duty_cycle: float) -> None:
         self.ChangeDutyCycle(duty_cycle)
@@ -314,16 +323,23 @@ class SysfsHardwarePWM:
     def ChangeDutyCycle(self, duty_cycle: float) -> None:
         duty = float(duty_cycle)
         if duty <= 0.0:
+            # Nejprve nastavíme duty_cycle na 0 a počkáme ~1,5 periody, aby poslední pulz
+            # čistě doběhl a enable=0 ho neutnulo v polovině (prevence škubnutí).
+            self._write("duty_cycle", "0")
+            if self._enabled and self.detach_delay > 0.0:
+                time.sleep(self.detach_delay)
             self._write("enable", "0")
+            self._enabled = False
             return
         duty_ns = int(round((duty / 100.0) * self.period_ns))
         duty_ns = max(0, min(self.period_ns, duty_ns))
         self._write("duty_cycle", str(duty_ns))
         self._write("enable", "1")
+        self._enabled = True
 
     def stop(self) -> None:
         try:
-            self._write("enable", "0")
+            self.ChangeDutyCycle(0)
         except OSError:
             pass
 

@@ -427,6 +427,90 @@
                 background-color: #03b538;
                 border-color: #6df57e;
             }
+            .servo-visual {
+                --servo-color: #888;
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                max-width: 340px;
+                margin: 10px auto 4px;
+                padding: 10px 14px;
+                background-color: #3a3a3a;
+                border: 2px solid #222;
+                border-radius: 10px;
+                text-align: left;
+            }
+            .servo-visual.state-open-100 { --servo-color: #1fd655; }
+            .servo-visual.state-open-50 { --servo-color: #c8d62b; }
+            .servo-visual.state-open-25 { --servo-color: #f59e0b; }
+            .servo-visual.state-closed { --servo-color: #ef4444; }
+            .servo-visual.state-prikladani { --servo-color: #f97316; }
+            .servo-visual.state-unknown { --servo-color: #888; }
+            .servo-door-svg {
+                width: 56px;
+                height: 48px;
+                flex-shrink: 0;
+                display: block;
+            }
+            #servo-door-flap {
+                stroke: var(--servo-color);
+                transform-origin: 18px 8px;
+                transition: transform 350ms ease, stroke 250ms ease;
+            }
+            #servo-airflow {
+                stroke: var(--servo-color);
+                transition: opacity 250ms ease, stroke 250ms ease;
+            }
+            .servo-visual-info {
+                flex: 1 1 auto;
+                min-width: 0;
+            }
+            .servo-visual-text {
+                font-size: 0.95rem;
+                font-weight: 600;
+                margin-bottom: 6px;
+                line-height: 1.3;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .servo-visual-text #servo-status-label {
+                color: var(--servo-color);
+            }
+            .servo-gauge-track {
+                width: 100%;
+                height: 10px;
+                border-radius: 999px;
+                background-color: #555;
+                overflow: hidden;
+            }
+            .servo-gauge-fill {
+                height: 100%;
+                width: 0%;
+                border-radius: 999px;
+                background-color: var(--servo-color);
+                transition: width 350ms ease, background-color 250ms ease;
+            }
+            .servo-gauge-ticks {
+                position: relative;
+                height: 14px;
+                margin-top: 4px;
+                font-size: 11px;
+                color: #9e9e9e;
+            }
+            .servo-gauge-tick {
+                position: absolute;
+                top: 0;
+                line-height: 1;
+            }
+            .servo-gauge-tick[data-tick="0"] { left: 0; }
+            .servo-gauge-tick[data-tick="25"] { left: 25%; transform: translateX(-50%); }
+            .servo-gauge-tick[data-tick="50"] { left: 50%; transform: translateX(-50%); }
+            .servo-gauge-tick[data-tick="100"] { right: 0; }
+            .servo-gauge-tick.active {
+                color: var(--servo-color);
+                font-weight: bold;
+            }
 
             .kasa-hub-indicator {
                 position: fixed;
@@ -600,7 +684,50 @@
                 <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
                 <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
                 <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
-                <div>Větrací dvířka: <span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if servo_mode|default('auto') == 'prikladani' %}{% elif servo_mode|default('auto') == 'manual' %} (Ručně){% elif servo_mode|default('auto') == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
+                {% set init_mode = servo_mode|default('auto') %}
+                {% set init_pct = servo_percent if servo_percent is not none else (0 if init_mode == 'prikladani' else none) %}
+                {% if init_mode == 'prikladani' %}
+                    {% set init_state_cls = 'state-prikladani' %}
+                {% elif init_pct == 100 %}
+                    {% set init_state_cls = 'state-open-100' %}
+                {% elif init_pct == 50 %}
+                    {% set init_state_cls = 'state-open-50' %}
+                {% elif init_pct == 25 %}
+                    {% set init_state_cls = 'state-open-25' %}
+                {% elif init_pct == 0 %}
+                    {% set init_state_cls = 'state-closed' %}
+                {% else %}
+                    {% set init_state_cls = 'state-unknown' %}
+                {% endif %}
+                {% set init_width = init_pct if init_pct is not none else 0 %}
+                {% set init_tilt = (init_width / 100.0) * 65.0 %}
+                {% set init_airflow = 1.0 if init_pct == 100 else (0.7 if init_pct == 50 else (0.4 if init_pct == 25 else 0.0)) %}
+                <div id="servo-visual" class="servo-visual {{ init_state_cls }}">
+                    <svg id="servo-door-svg" class="servo-door-svg" viewBox="0 0 56 48" aria-hidden="true">
+                        <line x1="18" y1="2" x2="18" y2="8" stroke="#aaa" stroke-width="3" stroke-linecap="round"/>
+                        <line x1="18" y1="40" x2="18" y2="46" stroke="#aaa" stroke-width="3" stroke-linecap="round"/>
+                        <line x1="18" y1="8" x2="18" y2="40" stroke="#555" stroke-width="1.5" stroke-dasharray="3 3"/>
+                        <g id="servo-airflow" opacity="{{ init_airflow }}" fill="none" stroke-width="2" stroke-linecap="round">
+                            <line x1="36" y1="30" x2="12" y2="30"/>
+                            <line x1="42" y1="35" x2="15" y2="35"/>
+                            <line x1="34" y1="40" x2="12" y2="40"/>
+                        </g>
+                        <line id="servo-door-flap" x1="18" y1="8" x2="18" y2="40" stroke-width="4" stroke-linecap="round" style="transform: rotate(-{{ '%.1f'|format(init_tilt) }}deg);"/>
+                        <circle cx="18" cy="8" r="3" fill="#ddd"/>
+                    </svg>
+                    <div class="servo-visual-info">
+                        <div class="servo-visual-text">Větrací dvířka: <span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if init_mode == 'prikladani' %}{% elif init_mode == 'manual' %} (Ručně){% elif init_mode == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
+                        <div class="servo-gauge-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ init_width }}">
+                            <div id="servo-gauge-fill" class="servo-gauge-fill" style="width: {{ init_width }}%;"></div>
+                        </div>
+                        <div class="servo-gauge-ticks">
+                            <span class="servo-gauge-tick {{ 'active' if init_pct == 0 else '' }}" data-tick="0">0 %</span>
+                            <span class="servo-gauge-tick {{ 'active' if init_pct == 25 else '' }}" data-tick="25">25 %</span>
+                            <span class="servo-gauge-tick {{ 'active' if init_pct == 50 else '' }}" data-tick="50">50 %</span>
+                            <span class="servo-gauge-tick {{ 'active' if init_pct == 100 else '' }}" data-tick="100">100 %</span>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
 
@@ -1122,9 +1249,71 @@
             el.className = "kasa-feedback" + (text ? (isError ? " err" : " ok") : "");
         }
 
+        function updateServoVisual(data)
+        {
+            var visual = document.getElementById("servo-visual");
+            if (!visual || !data) { return; }
+
+            var pct = null;
+            if (typeof data.current_percent === "number") {
+                pct = data.current_percent;
+            } else if (data.mode === "prikladani") {
+                pct = 0;
+            }
+
+            var stateClass = "state-unknown";
+            if (data.mode === "prikladani") {
+                stateClass = "state-prikladani";
+            } else if (pct === 100) {
+                stateClass = "state-open-100";
+            } else if (pct === 50) {
+                stateClass = "state-open-50";
+            } else if (pct === 25) {
+                stateClass = "state-open-25";
+            } else if (pct === 0) {
+                stateClass = "state-closed";
+            }
+            visual.className = "servo-visual " + stateClass;
+
+            var clampedPct = pct !== null ? Math.max(0, Math.min(100, pct)) : 0;
+            var fill = document.getElementById("servo-gauge-fill");
+            if (fill) {
+                fill.style.width = clampedPct + "%";
+                if (fill.parentElement) {
+                    fill.parentElement.setAttribute("aria-valuenow", String(clampedPct));
+                }
+            }
+
+            var flap = document.getElementById("servo-door-flap");
+            if (flap) {
+                var tilt = (clampedPct / 100) * 65;
+                flap.style.transform = "rotate(-" + tilt.toFixed(1) + "deg)";
+            }
+
+            var airflow = document.getElementById("servo-airflow");
+            if (airflow) {
+                var opacity = 0;
+                if (pct === 100) {
+                    opacity = 1;
+                } else if (pct === 50) {
+                    opacity = 0.7;
+                } else if (pct === 25) {
+                    opacity = 0.4;
+                }
+                airflow.setAttribute("opacity", String(opacity));
+            }
+
+            var ticks = visual.querySelectorAll(".servo-gauge-tick[data-tick]");
+            for (var t = 0; t < ticks.length; t++) {
+                var tickVal = parseInt(ticks[t].getAttribute("data-tick"), 10);
+                ticks[t].classList.toggle("active", pct !== null && tickVal === pct);
+            }
+        }
+
         function applyServoStateToUI(data, forceInputs)
         {
             if (!data) { return; }
+            updateServoVisual(data);
             var statusLabel = document.getElementById("servo-status-label");
             if (statusLabel) {
                 var baseLabel = data.label || "Čeká na čidlo";
