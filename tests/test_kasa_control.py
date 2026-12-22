@@ -403,6 +403,65 @@ class TestKasaThermostatZones(unittest.TestCase):
                 self.assertEqual(ctrl.applied_zone, KasaControl.ZONE_HIGH_MIDDLE)
                 self.assertEqual(by_alias["Hynkův pokoj"].target_feature.value, 24)
 
+    def test_hub_connection_status_tracking_and_recovery(self):
+        # 1) Chybějící konfigurace -> hub_connected is False + vyplněná chyba
+        missing_ctrl = KasaControl.KasaThermostatController(
+            config_path="/nonexistent/kasa_missing.json",
+            start_worker=False,
+        )
+        self.assertIs(missing_ctrl.hub_connected, False)
+        self.assertTrue(missing_ctrl.hub_error)
+        self.assertEqual(
+            missing_ctrl.get_hub_status(),
+            {"hub_connected": False, "hub_error": missing_ctrl.hub_error},
+        )
+
+        # 2) Připojení -> výpadek -> obnovení
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "kasa_config.json")
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "hub_host": "192.168.1.50",
+                        "username": "user@example.com",
+                        "password": "secret",
+                    },
+                    fh,
+                )
+
+            should_fail = {"value": False}
+
+            def hub_factory(host, creds):
+                if should_fail["value"]:
+                    raise ConnectionError("Brána KH100 neodpovídá.")
+                return FakeKH100Hub(host, [])
+
+            fake_kasa = make_fake_kasa_module(hub_factory)
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                ctrl = KasaControl.KasaThermostatController(
+                    config_path=cfg_path,
+                    hub_check_interval=60.0,
+                    start_worker=False,
+                )
+                self.assertIsNone(ctrl.hub_connected)
+
+                # Úspěšná kontrola
+                self.assertTrue(ctrl._check_hub_connection_once())
+                self.assertIs(ctrl.hub_connected, True)
+                self.assertIsNone(ctrl.hub_error)
+
+                # Výpadek hubu
+                should_fail["value"] = True
+                self.assertFalse(ctrl._check_hub_connection_once())
+                self.assertIs(ctrl.hub_connected, False)
+                self.assertIn("KH100", ctrl.hub_error)
+
+                # Obnovení připojení
+                should_fail["value"] = False
+                self.assertTrue(ctrl._check_hub_connection_once())
+                self.assertIs(ctrl.hub_connected, True)
+                self.assertIsNone(ctrl.hub_error)
+
 
 if __name__ == "__main__":
     unittest.main()

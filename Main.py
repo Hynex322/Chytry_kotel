@@ -204,6 +204,7 @@ def init_shared_state():
     maxTemp = manager.Value('d', 0)  # 'd' znamená double (desetinné číslo)
     averageTemp = manager.Value('d', 0)
     history = manager.list()
+    hub_status = kasa_controller.get_hub_status()
     kasa_state = manager.dict({
         "enabled": True,
         "low_temp_threshold": saved_settings["low_temp_threshold"],
@@ -211,6 +212,8 @@ def init_shared_state():
         "high_middle_temp_threshold": saved_settings["high_middle_temp_threshold"],
         "high_temp_threshold": saved_settings["high_temp_threshold"],
         "device_switches": dict(saved_settings["device_switches"]),
+        "hub_connected": hub_status["hub_connected"],
+        "hub_error": hub_status["hub_error"],
     })
     servo_state = manager.dict(servo_controller.get_status())
 
@@ -219,10 +222,28 @@ def init_shared_state():
     schedule.every().minute.do(PrumerTeploty)
 
 
+def _publish_kasa_status():
+    """Zapíše aktuální stav připojení ke Kasa hubu do sdíleného Manager.dict."""
+    if kasa_controller is None or kasa_state is None:
+        return
+    try:
+        status = kasa_controller.get_hub_status()
+        if (
+            kasa_state.get("hub_connected") != status["hub_connected"]
+            or kasa_state.get("hub_error") != status["hub_error"]
+        ):
+            kasa_state["hub_connected"] = status["hub_connected"]
+            kasa_state["hub_error"] = status["hub_error"]
+    except Exception:
+        pass
+
+
 def sync_kasa_state(last_temperature=None):
     """Synchronizuje hlavní přepínač, 4 prahy a přepínače hlavic Kasa z webu do řadiče."""
     if kasa_controller is None or kasa_state is None:
         return
+
+    _publish_kasa_status()
 
     try:
         enabled = bool(kasa_state.get("enabled", True))

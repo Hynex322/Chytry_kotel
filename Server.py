@@ -63,12 +63,16 @@ def _ensure_kasa_state():
             "high_middle_temp_threshold": settings["high_middle_temp_threshold"],
             "high_temp_threshold": settings["high_temp_threshold"],
             "device_switches": dict(settings["device_switches"]),
+            "hub_connected": None,
+            "hub_error": None,
         }
     return server_kasa_state
 
 
 def _kasa_state_payload():
     state = _ensure_kasa_state()
+    raw_connected = state.get("hub_connected", None)
+    raw_error = state.get("hub_error", None)
     return {
         "enabled": bool(state.get("enabled", True)),
         "low_temp_threshold": float(state.get("low_temp_threshold", DEFAULT_LOW_TEMP_THRESHOLD)),
@@ -80,6 +84,8 @@ def _kasa_state_payload():
         ),
         "high_temp_threshold": float(state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD)),
         "device_switches": normalize_device_switches(state.get("device_switches")),
+        "hub_connected": None if raw_connected is None else bool(raw_connected),
+        "hub_error": str(raw_error) if raw_error else None,
     }
 
 
@@ -166,6 +172,8 @@ def index():
         kasa_high_temp=kasa_payload["high_temp_threshold"],
         kasa_device_switches=kasa_payload["device_switches"],
         kasa_toggleable_thermostats=list(TOGGLEABLE_THERMOSTATS),
+        kasa_hub_connected=kasa_payload["hub_connected"],
+        kasa_hub_error=kasa_payload["hub_error"],
         servo_enabled=servo_payload["enabled"],
         servo_mode=servo_payload["mode"],
         servo_prikladani_active=servo_payload["prikladani_active"],

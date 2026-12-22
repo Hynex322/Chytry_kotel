@@ -422,7 +422,84 @@
                 border-color: #6df57e;
             }
 
+            .kasa-hub-indicator {
+                position: fixed;
+                top: 12px;
+                left: 12px;
+                z-index: 90;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                border-radius: 999px;
+                user-select: none;
+                transition: all 200ms ease;
+            }
+            .kasa-hub-indicator.is-connected,
+            .kasa-hub-indicator.is-unknown {
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: 500;
+                color: rgba(255, 255, 255, 0.58);
+                background-color: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                opacity: 0.78;
+            }
+            .kasa-hub-indicator.is-connected:hover,
+            .kasa-hub-indicator.is-unknown:hover {
+                opacity: 1;
+            }
+            .kasa-hub-indicator.is-disconnected {
+                padding: 8px 14px;
+                font-size: 13px;
+                font-weight: 700;
+                color: #ffffff;
+                background: linear-gradient(135deg, #e53935, #b71c1c);
+                border: 2px solid #ff8a80;
+                box-shadow: 0 0 14px rgba(255, 41, 41, 0.75);
+                animation: kasaHubErrorPulse 1.2s ease-in-out infinite;
+            }
+            .kasa-hub-dot {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                flex-shrink: 0;
+            }
+            .kasa-hub-indicator.is-connected .kasa-hub-dot {
+                background-color: #2ecc71;
+            }
+            .kasa-hub-indicator.is-unknown .kasa-hub-dot {
+                background-color: #c9a227;
+            }
+            .kasa-hub-indicator.is-disconnected .kasa-hub-dot {
+                width: 9px;
+                height: 9px;
+                background-color: #fff176;
+            }
+            @keyframes kasaHubErrorPulse {
+                0% {
+                    box-shadow: 0 0 10px rgba(255, 41, 41, 0.65);
+                    transform: scale(1);
+                }
+                50% {
+                    box-shadow: 0 0 22px rgba(255, 82, 82, 0.95);
+                    transform: scale(1.03);
+                }
+                100% {
+                    box-shadow: 0 0 10px rgba(255, 41, 41, 0.65);
+                    transform: scale(1);
+                }
+            }
+
             @media (max-width: 600px) {
+                .kasa-hub-indicator {
+                    top: 8px;
+                    left: 8px;
+                    max-width: calc(100vw - 16px);
+                }
+                .kasa-hub-indicator.is-disconnected {
+                    font-size: 12px;
+                    padding: 6px 10px;
+                }
                 body {
                     padding: 10px 8px 20px;
                 }
@@ -483,6 +560,34 @@
         </style>
     </head>
     <body onload="start_listening()">
+        {% if kasa_hub_connected is true %}
+        <div
+            id="kasa-hub-indicator"
+            class="kasa-hub-indicator is-connected"
+            role="status"
+            title="Řízení hlavic je připojeno ke Kasa hubu.">
+            <span class="kasa-hub-dot" aria-hidden="true"></span>
+            <span id="kasa-hub-text">Kasa Hub</span>
+        </div>
+        {% elif kasa_hub_connected is false %}
+        <div
+            id="kasa-hub-indicator"
+            class="kasa-hub-indicator is-disconnected"
+            role="alert"
+            title="{{ 'Chyba připojení ke Kasa hubu: ' ~ kasa_hub_error if kasa_hub_error else 'Řízení hlavic není připojeno ke Kasa hubu.' }}">
+            <span class="kasa-hub-dot" aria-hidden="true"></span>
+            <span id="kasa-hub-text">⚠ CHYBA: Kasa Hub nepřipojen</span>
+        </div>
+        {% else %}
+        <div
+            id="kasa-hub-indicator"
+            class="kasa-hub-indicator is-unknown"
+            role="status"
+            title="Ověřuji připojení ke Kasa hubu…">
+            <span class="kasa-hub-dot" aria-hidden="true"></span>
+            <span id="kasa-hub-text">Kasa Hub…</span>
+        </div>
+        {% endif %}
         <div class="main">
             <h1>Kotel</h1>
             <div class="stats">
@@ -755,9 +860,41 @@
             el.className = "kasa-feedback" + (text ? (isError ? " err" : " ok") : "");
         }
 
+        function updateKasaHubIndicator(hubConnected, hubError)
+        {
+            var el = document.getElementById("kasa-hub-indicator");
+            var textEl = document.getElementById("kasa-hub-text");
+            if (!el || !textEl) { return; }
+
+            if (hubConnected === true) {
+                el.className = "kasa-hub-indicator is-connected";
+                el.setAttribute("role", "status");
+                el.setAttribute("title", "Řízení hlavic je připojeno ke Kasa hubu.");
+                textEl.textContent = "Kasa Hub";
+            } else if (hubConnected === false) {
+                el.className = "kasa-hub-indicator is-disconnected";
+                el.setAttribute("role", "alert");
+                el.setAttribute(
+                    "title",
+                    hubError
+                        ? "Chyba připojení ke Kasa hubu: " + hubError
+                        : "Řízení hlavic není připojeno ke Kasa hubu."
+                );
+                textEl.textContent = "⚠ CHYBA: Kasa Hub nepřipojen";
+            } else {
+                el.className = "kasa-hub-indicator is-unknown";
+                el.setAttribute("role", "status");
+                el.setAttribute("title", "Ověřuji připojení ke Kasa hubu…");
+                textEl.textContent = "Kasa Hub…";
+            }
+        }
+
         function applyKasaStateToUI(data, forceInputs)
         {
             if (!data) { return; }
+            if (Object.prototype.hasOwnProperty.call(data, "hub_connected")) {
+                updateKasaHubIndicator(data.hub_connected, data.hub_error);
+            }
             var toggleInput = document.getElementById("kasa-toggle-input");
             var toggleStatus = document.getElementById("kasa-toggle-status");
             if (typeof data.enabled === "boolean") {

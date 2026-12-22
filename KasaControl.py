@@ -42,6 +42,7 @@ DEFAULT_LOW_TARGET_TEMP = 5.0
 DEFAULT_HYSTERESIS = 0.5
 DEFAULT_TIMEOUT = 10
 DEFAULT_RETRY_INTERVAL = 60.0
+DEFAULT_HUB_CHECK_INTERVAL = 300.0
 
 MIN_THRESHOLD_TEMP = 0.0
 MAX_THRESHOLD_TEMP = 120.0
@@ -805,6 +806,21 @@ async def read_thermostats_status(config: Dict[str, Any]) -> Dict[str, Any]:
             pass
 
 
+async def check_hub_connection(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Ověří připojení ke Kasa bráně KH100 a vrátí její základní identifikaci."""
+    hub = await _connect_hub(config)
+    try:
+        return {
+            "hub_alias": getattr(hub, "alias", None) or config.get("hub_host") or "KH100",
+            "hub_host": getattr(hub, "host", None) or config.get("hub_host"),
+        }
+    finally:
+        try:
+            await hub.disconnect()
+        except Exception:
+            pass
+
+
 class KasaThermostatController:
     """Neblokující řadič hlavic KE100 podle 4 prahových teplot a 5 teplotních zón.
 
@@ -823,6 +839,7 @@ class KasaThermostatController:
         low_target_temp: float = DEFAULT_LOW_TARGET_TEMP,
         hysteresis: float = DEFAULT_HYSTERESIS,
         retry_interval: float = DEFAULT_RETRY_INTERVAL,
+        hub_check_interval: float = DEFAULT_HUB_CHECK_INTERVAL,
         search_paths: Optional[Sequence[str]] = None,
         start_worker: bool = True,
         enabled: bool = True,
@@ -845,6 +862,7 @@ class KasaThermostatController:
         self.low_target_temp = float(low_target_temp)
         self.hysteresis = max(0.0, float(hysteresis))
         self.retry_interval = float(retry_interval)
+        self.hub_check_interval = float(hub_check_interval)
 
         self._lock = threading.Lock()
         self._wakeup = threading.Event()
@@ -857,6 +875,10 @@ class KasaThermostatController:
         self._last_attempt_zone: Optional[str] = None
         self._last_attempt_ts: float = 0.0
         self._last_error: Optional[str] = None
+        self._hub_connected: Optional[bool] = None
+        self._hub_error: Optional[str] = None
+        self._last_hub_check_ts: float = 0.0
+        self._last_hub_check_error_logged: Optional[str] = None
         self._config: Optional[Dict[str, Any]] = None
         self._resolved_config_path: Optional[str] = None
         self._kasa_missing_logged = False
@@ -892,6 +914,24 @@ class KasaThermostatController:
     def last_error(self) -> Optional[str]:
         with self._lock:
             return self._last_error
+
+    @property
+    def hub_connected(self) -> Optional[bool]:
+        with self._lock:
+            return self._hub_connected
+
+    @property
+    def hub_error(self) -> Optional[str]:
+        with self._lock:
+            return self._hub_error
+
+    def get_hub_status(self) -> Dict[str, Any]:
+        """Vrátí aktuální stav připojení ke Kasa hubu KH100."""
+        with self._lock:
+            return {
+                "hub_connected": self._hub_connected,
+                "hub_error": self._hub_error,
+            }
 
     @property
     def is_configured(self) -> bool:
@@ -992,6 +1032,8 @@ class KasaThermostatController:
             self._config = None
             with self._lock:
                 self._last_error = str(exc)
+                self._hub_connected = False
+                self._hub_error = str(exc)
             if not self._config_missing_logged:
                 print(f"[kasa][warn] Ovládání hlavic KE100 není aktivní: {exc}")
                 self._config_missing_logged = True
@@ -1116,6 +1158,8 @@ class KasaThermostatController:
     def _run_apply_once(self, zone: str) -> bool:
         """Synchronně aplikuje požadovanou teplotní zónu uvnitř pracovního vlákna."""
         if self._config is None and not self._try_load_config():
+            with self._lock:
+                self._last_hub_check_ts = time.monotonic()
             return False
 
         with self._lock:
@@ -1130,19 +1174,31 @@ class KasaThermostatController:
                     overheat_temp=self.high_target_temp,
                 )
             )
+            now = time.monotonic()
             if result["all_ok"]:
                 with self._lock:
                     if self._device_switches == switches_snapshot and self._desired_zone == zone:
                         self._applied_zone = zone
                     self._last_error = None
+                    self._hub_connected = True
+                    self._hub_error = None
+                    self._last_hub_check_ts = now
+                    self._last_hub_check_error_logged = None
                 return True
 
             with self._lock:
                 self._last_error = "; ".join(result["failed"])
+                self._hub_connected = True
+                self._hub_error = None
+                self._last_hub_check_ts = now
+                self._last_hub_check_error_logged = None
             return False
         except ImportError as exc:
             with self._lock:
                 self._last_error = str(exc)
+                self._hub_connected = False
+                self._hub_error = str(exc)
+                self._last_hub_check_ts = time.monotonic()
             if not self._kasa_missing_logged:
                 print(f"[kasa][error] {exc}")
                 self._kasa_missing_logged = True
@@ -1150,9 +1206,54 @@ class KasaThermostatController:
         except Exception as exc:
             with self._lock:
                 self._last_error = str(exc)
+                self._hub_connected = False
+                self._hub_error = str(exc)
+                self._last_hub_check_ts = time.monotonic()
             print(
                 f"[kasa][error] Nepodařilo se aplikovat zónu '{zone}' na hlavice KE100: {exc}"
             )
+            return False
+
+    def _check_hub_connection_once(self) -> bool:
+        """Synchronně ověří připojení ke Kasa hubu uvnitř pracovního vlákna."""
+        if self._config is None and not self._try_load_config():
+            with self._lock:
+                self._last_hub_check_ts = time.monotonic()
+            return False
+
+        try:
+            asyncio.run(check_hub_connection(self._config))
+            with self._lock:
+                self._hub_connected = True
+                self._hub_error = None
+                self._last_hub_check_ts = time.monotonic()
+                self._last_hub_check_error_logged = None
+            return True
+        except ImportError as exc:
+            err_msg = str(exc)
+            should_log = False
+            with self._lock:
+                self._hub_connected = False
+                self._hub_error = err_msg
+                self._last_hub_check_ts = time.monotonic()
+                if self._last_hub_check_error_logged != err_msg:
+                    self._last_hub_check_error_logged = err_msg
+                    should_log = True
+            if should_log:
+                print(f"[kasa][warn] Kasa Hub není připojen: {err_msg}")
+            return False
+        except Exception as exc:
+            err_msg = str(exc)
+            should_log = False
+            with self._lock:
+                self._hub_connected = False
+                self._hub_error = err_msg
+                self._last_hub_check_ts = time.monotonic()
+                if self._last_hub_check_error_logged != err_msg:
+                    self._last_hub_check_error_logged = err_msg
+                    should_log = True
+            if should_log:
+                print(f"[kasa][warn] Kasa Hub není připojen: {err_msg}")
             return False
 
     def _worker_loop(self) -> None:
@@ -1164,6 +1265,7 @@ class KasaThermostatController:
                 applied = self._applied_zone
                 last_zone = self._last_attempt_zone
                 last_attempt = self._last_attempt_ts
+                last_hub_check = self._last_hub_check_ts
 
             wait_timeout = self.retry_interval
             should_run = False
@@ -1186,6 +1288,14 @@ class KasaThermostatController:
                 if zone is not None:
                     self._run_apply_once(zone)
                 continue
+
+            if self.hub_check_interval > 0:
+                hub_elapsed = time.monotonic() - last_hub_check if last_hub_check > 0 else self.hub_check_interval
+                if last_hub_check == 0.0 or hub_elapsed >= self.hub_check_interval:
+                    self._wakeup.clear()
+                    self._check_hub_connection_once()
+                    continue
+                wait_timeout = min(wait_timeout, max(0.1, self.hub_check_interval - hub_elapsed))
 
             self._wakeup.wait(timeout=wait_timeout)
             self._wakeup.clear()

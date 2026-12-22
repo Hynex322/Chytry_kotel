@@ -165,6 +165,8 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                                         "Term.pracovna": True,
                                         "Hynkův pokoj": True,
                                     },
+                                    "hub_connected": False,
+                                    "hub_error": mock.ANY,
                                 },
                             )
 
@@ -257,6 +259,67 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertEqual(Main.kasa_controller.high_temp_threshold, 82.5)
                             self.assertFalse(Main.kasa_controller.device_switches["Termostat u Kuby"])
                             self.assertTrue(Main.kasa_controller.device_switches["Hynkův pokoj"])
+                        finally:
+                            Server.server_kasa_state = None
+                            Server.server_kasa_settings_path = None
+                            Main.cleanup_system()
+
+    def test_hub_connection_indicator_states_and_api(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            fake_gpio = mock.MagicMock()
+
+            with mock.patch.object(Main, "GPIO", fake_gpio):
+                with mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"):
+                    with mock.patch.object(Main, "KASA_SETTINGS_PATH", settings_path):
+                        Main._stop_event.clear()
+                        Main.init_shared_state()
+                        try:
+                            fake_sensor = mock.MagicMock()
+                            fake_sensor.get_temperature.return_value = 60.0
+                            Server.sensor = fake_sensor
+                            Server.server_history = Main.history
+                            Server.server_maxTemp = Main.maxTemp
+                            Server.server_averageTemp = Main.averageTemp
+                            Server.server_temp_warn = Main.temp_warn
+                            Server.server_kasa_state = Main.kasa_state
+                            Server.server_kasa_settings_path = settings_path
+
+                            client = Server.app.test_client()
+
+                            # 1) Chybějící konfigurace -> odpojeno (nápadná chyba)
+                            resp_home_err = client.get("/")
+                            self.assertEqual(resp_home_err.status_code, 200)
+                            html_err = resp_home_err.get_data(as_text=True)
+                            self.assertIn('id="kasa-hub-indicator"', html_err)
+                            self.assertIn('class="kasa-hub-indicator is-disconnected"', html_err)
+                            self.assertIn('>⚠ CHYBA: Kasa Hub nepřipojen<', html_err)
+
+                            api_err = client.get("/api/kasa").get_json()
+                            self.assertFalse(api_err["hub_connected"])
+                            self.assertTrue(api_err["hub_error"])
+
+                            # 2) Simulace úspěšného připojení přes controller + sync_kasa_state
+                            with Main.kasa_controller._lock:
+                                Main.kasa_controller._hub_connected = True
+                                Main.kasa_controller._hub_error = None
+                            Main.sync_kasa_state()
+
+                            api_ok = client.get("/api/kasa").get_json()
+                            self.assertTrue(api_ok["hub_connected"])
+                            self.assertIsNone(api_ok["hub_error"])
+
+                            html_ok = client.get("/").get_data(as_text=True)
+                            self.assertIn('class="kasa-hub-indicator is-connected"', html_ok)
+                            self.assertNotIn('class="kasa-hub-indicator is-disconnected"', html_ok)
+                            self.assertNotIn('>⚠ CHYBA: Kasa Hub nepřipojen<', html_ok)
+
+                            # 3) Neznámý stav (ověřování) -> nenápadný is-unknown
+                            Main.kasa_state["hub_connected"] = None
+                            Main.kasa_state["hub_error"] = None
+                            html_unknown = client.get("/").get_data(as_text=True)
+                            self.assertIn('class="kasa-hub-indicator is-unknown"', html_unknown)
+                            self.assertNotIn('class="kasa-hub-indicator is-disconnected"', html_unknown)
                         finally:
                             Server.server_kasa_state = None
                             Server.server_kasa_settings_path = None
