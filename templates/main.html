@@ -30,7 +30,7 @@
             }
             .main {
                 width: 100%;
-                max-width: 740px;
+                max-width: 960px;
                 margin: 12px auto 0;
                 text-align: center;
             }
@@ -205,10 +205,14 @@
             }
 
             .kasa-panel {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 18px;
+                align-items: start;
                 margin: 16px auto 0;
                 padding: 16px;
                 width: 100%;
-                max-width: 440px;
+                max-width: 920px;
                 background-color: #4a4a4a;
                 border: 2px solid #222;
                 border-radius: 10px;
@@ -216,6 +220,14 @@
             }
             .kasa-panel.hidden {
                 display: none;
+            }
+            .settings-section {
+                background-color: #424242;
+                border: 1px solid #2b2b2b;
+                border-radius: 10px;
+                padding: 14px;
+                text-align: center;
+                min-width: 0;
             }
             .kasa-panel h2 {
                 margin: 0 0 12px 0;
@@ -380,9 +392,9 @@
                 color: #ff7b7b;
             }
             .servo-section {
-                margin-top: 18px;
-                padding-top: 16px;
-                border-top: 1px solid #666;
+                margin-top: 0;
+                padding-top: 14px;
+                border-top: 1px solid #2b2b2b;
             }
             .servo-thresholds {
                 display: grid;
@@ -580,6 +592,14 @@
                 }
             }
 
+            @media (max-width: 760px) {
+                .kasa-panel {
+                    grid-template-columns: 1fr;
+                    max-width: 440px;
+                    gap: 14px;
+                }
+            }
+
             @media (max-width: 600px) {
                 .kasa-hub-indicator {
                     top: 8px;
@@ -741,6 +761,7 @@
             </table>
 
             <div class="kasa-panel hidden" id="kasa-panel">
+                <div class="settings-section kasa-section">
                 <h2>Ovládání hlavic Kasa</h2>
                 <div class="kasa-switch-row">
                     <span class="kasa-switch-label">Ovládání hlavic:</span>
@@ -837,8 +858,9 @@
                     {% endfor %}
                 </div>
                 <div id="kasa-feedback" class="kasa-feedback"></div>
+                </div>
 
-                <div class="servo-section" id="servo-section">
+                <div class="settings-section servo-section" id="servo-section">
                     <h2>Větrací dvířka (MG996R)</h2>
                     <div class="kasa-switch-row">
                         <span class="kasa-switch-label">Automatika dvířek:</span>
