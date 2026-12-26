@@ -512,6 +512,8 @@ class TestServoWebAPIAndMainSync(unittest.TestCase):
                     self.assertIn('id="servo-angle-closed-input"', html)
                     self.assertIn('id="servo-angle-open-input"', html)
                     self.assertIn('id="servo-auto-btn"', html)
+                    self.assertIn('id="servo-custom-percent-input"', html)
+                    self.assertIn('id="servo-custom-set-btn"', html)
 
                     # 2) Výchozí JSON stav přes /api/servo
                     resp_api = client.get("/api/servo")
@@ -537,9 +539,34 @@ class TestServoWebAPIAndMainSync(unittest.TestCase):
                     self.assertEqual(Main.servo_controller.current_percent, 25)
                     self.assertEqual(Main.servo_state["current_angle"], 135.0)
 
-                    # Neplatné procento -> HTTP 400
-                    resp_pos_bad = client.post("/api/servo/position", json={"percent": 33})
-                    self.assertEqual(resp_pos_bad.status_code, 400)
+                    # Vlastní ruční procento (0–100 %) přes web a synchronizace do Main.servo_controller
+                    resp_pos_custom = client.post("/api/servo/position", json={"percent": 37})
+                    self.assertEqual(resp_pos_custom.status_code, 200)
+                    custom_data = resp_pos_custom.get_json()
+                    self.assertEqual(custom_data["mode"], "manual")
+                    self.assertEqual(custom_data["manual_percent"], 37)
+                    self.assertEqual(custom_data["current_percent"], 37)
+                    self.assertEqual(custom_data["label"], "Otevřeno 37 %")
+                    Main.sync_servo_state(last_temperature=62.0)
+                    self.assertEqual(Main.servo_controller.manual_percent, 37)
+                    self.assertEqual(Main.servo_controller.current_percent, 37)
+                    self.assertEqual(Main.servo_state["current_percent"], 37)
+
+                    # Neplatná procenta (mimo 0–100 nebo necelé číslo / bool) -> HTTP 400 / ValueError
+                    resp_pos_bad_low = client.post("/api/servo/position", json={"percent": -1})
+                    self.assertEqual(resp_pos_bad_low.status_code, 400)
+                    resp_pos_bad_high = client.post("/api/servo/position", json={"percent": 101})
+                    self.assertEqual(resp_pos_bad_high.status_code, 400)
+                    resp_pos_bad_float = client.post("/api/servo/position", json={"percent": 33.5})
+                    self.assertEqual(resp_pos_bad_float.status_code, 400)
+                    with self.assertRaises(ValueError):
+                        Main.servo_controller.set_manual_percent(101)
+                    with self.assertRaises(ValueError):
+                        Main.servo_controller.set_manual_percent(-5)
+                    with self.assertRaises(ValueError):
+                        Main.servo_controller.set_manual_percent(True)
+                    with self.assertRaises(ValueError):
+                        Main.servo_controller.set_manual_percent(12.5)
 
                     # Návrat do Auto
                     resp_auto = client.post("/api/servo/position", json={"mode": "auto"})

@@ -27,6 +27,8 @@ from ServoControl import (
     STATE_CLOSED,
     STATE_LABELS,
     VALID_PERCENTS,
+    _format_percent_label,
+    _percent_to_state,
     load_servo_settings,
     percent_to_angle,
     save_servo_settings,
@@ -131,7 +133,7 @@ def _servo_state_payload():
     prikladani_active = bool(state.get("prikladani_active", False))
     raw_manual = state.get("manual_percent", None)
     manual_percent = int(raw_manual) if raw_manual is not None else None
-    if manual_percent is not None and manual_percent not in VALID_PERCENTS:
+    if manual_percent is not None and not (0 <= manual_percent <= 100):
         manual_percent = None
 
     if prikladani_active:
@@ -410,12 +412,12 @@ def api_servo_position():
             raise ValueError()
         pct = int(num)
     except (TypeError, ValueError):
-        return jsonify({"error": "Neplatná poloha dvířek. Povolené hodnoty jsou 0, 25, 50, 100 nebo auto."}), 400
+        return jsonify({"error": "Neplatná poloha dvířek. Zadejte celé číslo 0–100 nebo auto."}), 400
 
-    if pct not in VALID_PERCENTS:
-        return jsonify({"error": f"Neplatná poloha {pct} %. Povolené hodnoty jsou: 0, 25, 50, 100."}), 400
+    if not (0 <= pct <= 100):
+        return jsonify({"error": f"Neplatná poloha {pct} %. Povolený rozsah je 0 až 100 %."}), 400
 
-    target_state = PERCENT_TO_STATE[pct]
+    target_state = _percent_to_state(pct)
     state["prikladani_active"] = False
     state["manual_percent"] = pct
     state["mode"] = "manual"
@@ -426,7 +428,7 @@ def api_servo_position():
         angle_closed=state.get("angle_closed", DEFAULT_ANGLE_CLOSED),
         angle_open=state.get("angle_open", DEFAULT_ANGLE_OPEN),
     )
-    state["label"] = STATE_LABELS[target_state]
+    state["label"] = _format_percent_label(pct)
     return jsonify(_servo_state_payload())
 
 

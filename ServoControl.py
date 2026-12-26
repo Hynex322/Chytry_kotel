@@ -653,7 +653,7 @@ class ServoDoorController:
         percent: Optional[int],
         last_temperature: Optional[float] = None,
     ) -> Optional[str]:
-        """Nastaví ruční testovací polohu (0/25/50/100 %) nebo vrátí automatiku (None)."""
+        """Nastaví ruční testovací polohu (0–100 %) nebo vrátí automatiku (None)."""
         if percent is None:
             with self._lock:
                 self._manual_percent = None
@@ -663,13 +663,18 @@ class ServoDoorController:
                 return self.update_for_temperature(last_temperature)
             return current_state
 
+        if isinstance(percent, bool):
+            raise ValueError("Poloha dvířek musí být celé číslo v rozsahu 0 až 100 %.")
         try:
-            pct = int(percent)
+            num = float(percent)
         except (TypeError, ValueError) as exc:
-            raise ValueError("Poloha dvířek musí být jedno z procent: 0, 25, 50, 100.") from exc
+            raise ValueError("Poloha dvířek musí být celé číslo v rozsahu 0 až 100 %.") from exc
+        if not math.isfinite(num) or not num.is_integer():
+            raise ValueError("Poloha dvířek musí být celé číslo v rozsahu 0 až 100 %.")
+        pct = int(num)
 
-        if pct not in VALID_PERCENTS:
-            raise ValueError(f"Neplatná poloha dvířek {pct} %. Povolené hodnoty jsou: 0, 25, 50, 100.")
+        if not (0 <= pct <= 100):
+            raise ValueError(f"Neplatná poloha dvířek {pct} %. Povolený rozsah je 0 až 100 %.")
 
         with self._lock:
             self._prikladani_active = False

@@ -324,7 +324,7 @@ def sync_servo_state(last_temperature=None):
         prikladani_active = bool(servo_state.get("prikladani_active", False))
         raw_manual = servo_state.get("manual_percent", None)
         manual_percent = int(raw_manual) if raw_manual is not None else None
-        if manual_percent is not None and manual_percent not in VALID_PERCENTS:
+        if manual_percent is not None and not (0 <= manual_percent <= 100):
             manual_percent = None
         t50 = float(servo_state.get("temp_50", servo_controller.temp_50))
         t25 = float(servo_state.get("temp_25", servo_controller.temp_25))

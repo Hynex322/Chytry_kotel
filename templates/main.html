@@ -523,6 +523,23 @@
                 background-color: #03b538;
                 border-color: #6df57e;
             }
+            .servo-custom-pos {
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                gap: 8px;
+                margin-top: 8px;
+            }
+            .servo-custom-input {
+                width: 96px;
+                padding: 6px 8px;
+                border-radius: 6px;
+                border: 1px solid #222;
+                background-color: #2b2b2b;
+                color: white;
+                font-size: 15px;
+                text-align: center;
+            }
             .servo-visual {
                 --servo-color: #888;
                 display: flex;
@@ -1111,6 +1128,19 @@
                             <button type="button" id="servo-auto-btn" class="servo-pos-btn {{ 'active' if servo_mode|default('auto') == 'auto' else '' }}" onclick="setServoPosition(null)">Auto</button>
                             <button type="button" id="servo-prikladani-btn" class="servo-pos-btn {{ 'active' if servo_mode|default('auto') == 'prikladani' else '' }}" onclick="toggleServoPrikladani()">Přikládání</button>
                         </div>
+                        <div class="servo-custom-pos">
+                            <input
+                                type="number"
+                                id="servo-custom-percent-input"
+                                class="servo-custom-input"
+                                min="0"
+                                max="100"
+                                step="1"
+                                placeholder="0–100 %"
+                                aria-label="Vlastní procento otevření dvířek"
+                                onkeydown="if (event.key === 'Enter') { event.preventDefault(); setCustomServoPosition(); }">
+                            <button type="button" id="servo-custom-set-btn" class="servo-pos-btn" onclick="setCustomServoPosition()">Nastavit %</button>
+                        </div>
                     </div>
                     <div id="servo-feedback" class="kasa-feedback"></div>
                 </div>
@@ -1663,6 +1693,10 @@
                 var isActive = (data.mode === "manual" && data.manual_percent === btnPct);
                 btn.classList.toggle("active", isActive);
             }
+            var customInput = document.getElementById("servo-custom-percent-input");
+            if (customInput && data.mode === "manual" && typeof data.manual_percent === "number" && document.activeElement !== customInput) {
+                customInput.value = data.manual_percent;
+            }
         }
 
         function refreshServoState(forceInputs)
@@ -1753,6 +1787,25 @@
                 .catch(function() {
                     setServoFeedback("Nepodařilo se uložit nastavení dvířek.", true);
                 });
+        }
+
+        function setCustomServoPosition()
+        {
+            var input = document.getElementById("servo-custom-percent-input");
+            if (!input) {
+                return;
+            }
+            var raw = String(input.value).trim();
+            if (raw === "" || !/^-?\d+$/.test(raw)) {
+                setServoFeedback("Zadejte celé číslo od 0 do 100 %.", true);
+                return;
+            }
+            var val = parseInt(raw, 10);
+            if (isNaN(val) || val < 0 || val > 100) {
+                setServoFeedback("Zadejte celé číslo od 0 do 100 %.", true);
+                return;
+            }
+            setServoPosition(val);
         }
 
         function setServoPosition(percent)
