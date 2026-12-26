@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Systém se restartuje</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
-    <meta http-equiv="refresh" content="90; url=/">
+    <meta http-equiv="refresh" content="180; url=/">
     <style>
         body {
             display: flex;
@@ -33,10 +33,10 @@
         }
     </style>
     <script>
-        let timeLeft = 90;
+        let timeLeft = 180;
         function updateProgressBar() {
             let progressBar = document.getElementById("progressBar");
-            progressBar.value = 90 - timeLeft;
+            progressBar.value = 180 - timeLeft;
             timeLeft--;
             if (timeLeft >= 0) {
                 setTimeout(updateProgressBar, 1000);
@@ -58,12 +58,12 @@
         }
         setTimeout(() => {         
             setInterval(pingAndRedirect, 1000); // Spustí se každé 1 sekundy
-        }, 80000);
+        }, 30000);
 
     </script>
 </head>
 <body>
     <h1>Systém se restartuje... Prosím, počkejte.</h1>
-    <progress id="progressBar" max="90" value="0"></progress>
+    <progress id="progressBar" max="180" value="0"></progress>
 </body>
 </html>
