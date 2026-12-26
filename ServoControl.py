@@ -3,7 +3,7 @@
 Stavy otevření dvířek podle teploty čidla (výchozí prahy a invertovaný směr):
     1. teplota < 65,0 °C:       Otevřeno 100 % (0°)
     2. 65,0 <= teplota < 75,0: Otevřeno 50 %  (90°)
-    3. 75,0 <= teplota < 83,0: Otevřeno 25 %  (135°)
+    3. 75,0 <= teplota < 83,0: Otevřeno 35 %  (117°)
     4. teplota >= 83,0 °C:     Zavřeno        (180°, odpovídá TEMP_SOS_WARN)
 
 Rozsah PWM pulzů je bezpečně omezen na 4,0–11,0 % (800–2200 µs při 50 Hz),
@@ -58,26 +58,26 @@ STATE_ORDER: Tuple[str, ...] = (
     STATE_CLOSED,
 )
 
-VALID_PERCENTS: Tuple[int, ...] = (0, 25, 50, 100)
+VALID_PERCENTS: Tuple[int, ...] = (0, 35, 50, 100)
 
 STATE_TO_PERCENT: Dict[str, int] = {
     STATE_OPEN_100: 100,
     STATE_OPEN_50: 50,
-    STATE_OPEN_25: 25,
+    STATE_OPEN_25: 35,
     STATE_CLOSED: 0,
 }
 
 PERCENT_TO_STATE: Dict[int, str] = {
     100: STATE_OPEN_100,
     50: STATE_OPEN_50,
-    25: STATE_OPEN_25,
+    35: STATE_OPEN_25,
     0: STATE_CLOSED,
 }
 
 STATE_LABELS: Dict[str, str] = {
     STATE_OPEN_100: "Otevřeno 100 %",
     STATE_OPEN_50: "Otevřeno 50 %",
-    STATE_OPEN_25: "Otevřeno 25 %",
+    STATE_OPEN_25: "Otevřeno 35 %",
     STATE_CLOSED: "Zavřeno",
 }
 
@@ -112,7 +112,7 @@ def validate_servo_thresholds(
             f"Teplotní prahy dvířek musí být v rozsahu {MIN_THRESHOLD_TEMP:.0f} až {MAX_THRESHOLD_TEMP:.0f} °C."
         )
     if not (t50 < t25 < tclosed):
-        raise ValueError("Musí platit: práh 50 % < práh 25 % < práh Zavřeno.")
+        raise ValueError("Musí platit: práh 50 % < práh 35 % < práh Zavřeno.")
 
     return t50, t25, tclosed
 
@@ -263,32 +263,37 @@ def angle_to_duty_cycle(
     return round(duty, 4)
 
 
+RAMP_MAX_PERCENT = 35
+RAMP_STEPS = 20
+
+
 def compute_ramp_percent(
     temperature: float,
     temp_25: float = DEFAULT_TEMP_25,
     temp_closed: float = DEFAULT_TEMP_CLOSED,
 ) -> int:
-    """Spočítá plynulé otevření 25 % -> 0 % mezi prahy ``temp_25`` a ``temp_closed``."""
+    """Spočítá plynulé otevření 35 % -> 0 % ve 20 krocích mezi ``temp_25`` a ``temp_closed``."""
     temp_val = float(temperature)
     t25 = float(temp_25)
     tclosed = float(temp_closed)
     if temp_val >= tclosed:
         return 0
     if temp_val <= t25:
-        return 25
+        return RAMP_MAX_PERCENT
     span = tclosed - t25
     if span <= 0:
         return 0
     ratio = (tclosed - temp_val) / span
-    pct = int(math.floor(25.0 * ratio + 0.5))
-    return max(1, min(25, pct))
+    step = max(1, min(RAMP_STEPS, int(math.floor(float(RAMP_STEPS) * ratio + 0.5))))
+    pct = int(math.floor(float(RAMP_MAX_PERCENT) * (step / float(RAMP_STEPS)) + 0.5))
+    return max(1, min(RAMP_MAX_PERCENT, pct))
 
 
 def _percent_to_state(percent: int) -> Optional[str]:
     pct = int(percent)
     if pct == 0:
         return STATE_CLOSED
-    if 1 <= pct <= 25:
+    if 1 <= pct <= 35:
         return STATE_OPEN_25
     if pct == 50:
         return STATE_OPEN_50
@@ -533,7 +538,7 @@ class ServoDoorController:
             return self._compute_state_locked(float(temperature))
 
     def compute_percent(self, temperature: float) -> int:
-        """Vyhodnotí cílové procento otevření (s plynulým přivíráním 25 % -> 0 %)."""
+        """Vyhodnotí cílové procento otevření (s plynulým přivíráním 35 % -> 0 %)."""
         with self._lock:
             return self._compute_target_locked(float(temperature))[1]
 
@@ -547,7 +552,7 @@ class ServoDoorController:
             # Při růstu teploty (přivírání) reagujeme okamžitě bez hystereze
             if raw_pct <= self._current_percent:
                 return STATE_OPEN_25, raw_pct
-            # Při chladnutí (pootevírání v rampě 1–25 %) držíme hysterezi proti kmitání serva
+            # Při chladnutí (pootevírání v rampě 1–35 %) držíme hysterezi proti kmitání serva
             hyst_pct = compute_ramp_percent(
                 temperature + self.hysteresis,
                 self.temp_25,
@@ -759,7 +764,7 @@ class ServoDoorController:
             self.temp_closed = tclosed
         print(
             f"[servo] Aktualizovány prahy dvířek: 50 % od {t50:.1f} °C, "
-            f"25 % od {t25:.1f} °C, Zavřeno od {tclosed:.1f} °C"
+            f"35 % od {t25:.1f} °C, Zavřeno od {tclosed:.1f} °C"
         )
 
     def set_angles(self, angle_closed: Any, angle_open: Any, reapply: bool = False) -> None:

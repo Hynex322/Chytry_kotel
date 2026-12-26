@@ -149,14 +149,14 @@ class TestServoDoorController(unittest.TestCase):
         self.assertEqual(ctrl.update_for_temperature(64.9), ServoControl.STATE_OPEN_100)
         fake_pwm.ChangeDutyCycle.assert_not_called()
 
-        # Okamžitý přechod při růstu teploty: 50 % -> 25 % -> Zavřeno
+        # Okamžitý přechod při růstu teploty: 50 % -> 35 % -> Zavřeno
         self.assertEqual(ctrl.update_for_temperature(65.0), ServoControl.STATE_OPEN_50)
         self.assertEqual(ctrl.current_percent, 50)
         self.assertEqual(ctrl.current_angle, 90.0)
 
         self.assertEqual(ctrl.update_for_temperature(75.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 25)
-        self.assertEqual(ctrl.current_angle, 135.0)
+        self.assertEqual(ctrl.current_percent, 35)
+        self.assertEqual(ctrl.current_angle, 117.0)
 
         self.assertEqual(ctrl.update_for_temperature(83.0), ServoControl.STATE_CLOSED)
         self.assertEqual(ctrl.current_percent, 0)
@@ -167,25 +167,25 @@ class TestServoDoorController(unittest.TestCase):
         # Při 82.5 °C (<= 83.0 - 0.5) se plynule pootevře na 2 %
         self.assertEqual(ctrl.update_for_temperature(82.5), ServoControl.STATE_OPEN_25)
         self.assertEqual(ctrl.current_percent, 2)
-        # Při 74.6 °C zůstává v zóně 25 % (plynule otevřeno na 25 %), při 74.5 °C přejde na 50 %
+        # Při 74.6 °C zůstává v zóně 35 % (plynule otevřeno na 35 %), při 74.5 °C přejde na 50 %
         self.assertEqual(ctrl.update_for_temperature(74.6), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 25)
+        self.assertEqual(ctrl.current_percent, 35)
         self.assertEqual(ctrl.update_for_temperature(74.5), ServoControl.STATE_OPEN_50)
         # Skokové ochlazení pod 64.5 °C přejde rovnou na 100 %
         self.assertEqual(ctrl.update_for_temperature(50.0), ServoControl.STATE_OPEN_100)
 
     def test_smooth_closing_between_25_and_0(self):
         expected = {
-            75.0: 25,
-            76.0: 22,
-            77.0: 19,
-            78.0: 16,
-            79.0: 13,
-            80.0: 9,
-            81.0: 6,
-            82.0: 3,
+            75.0: 35,
+            76.0: 32,
+            77.0: 26,
+            78.0: 23,
+            79.0: 18,
+            80.0: 14,
+            81.0: 9,
+            82.0: 5,
             82.5: 2,
-            82.9: 1,
+            82.9: 2,
             83.0: 0,
         }
         for temp, exp_pct in expected.items():
@@ -194,6 +194,15 @@ class TestServoDoorController(unittest.TestCase):
                 exp_pct,
                 f"Chybné plynulé procento pro {temp} °C",
             )
+
+        # Ověření, že rampa 35 % -> 0 % má přesně 20 diskrétních nenulových kroků
+        unique_steps = {
+            ServoControl.compute_ramp_percent(75.0 + i * 0.01, 75.0, 83.0)
+            for i in range(0, 800)
+        }
+        self.assertEqual(len(unique_steps), 20)
+        self.assertEqual(min(unique_steps), 2)
+        self.assertEqual(max(unique_steps), 35)
 
         fake_gpio, fake_pwm = _make_fake_gpio()
         ctrl = ServoControl.ServoDoorController(
@@ -208,31 +217,31 @@ class TestServoDoorController(unittest.TestCase):
 
         # Plynulé přivírání při růstu teploty 75 -> 77 -> 79 -> 81 -> 83 °C
         self.assertEqual(ctrl.update_for_temperature(75.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 25)
-        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 25 %")
+        self.assertEqual(ctrl.current_percent, 35)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 35 %")
 
         self.assertEqual(ctrl.update_for_temperature(77.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 19)
-        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 19 %")
+        self.assertEqual(ctrl.current_percent, 26)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 26 %")
 
         self.assertEqual(ctrl.update_for_temperature(79.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 13)
-        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 13 %")
+        self.assertEqual(ctrl.current_percent, 18)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 18 %")
 
         # Malý pokles teploty o 0.2 °C (v rámci hystereze 0.5 °C) nesmí pootevřít ani pohnout PWM
         fake_pwm.ChangeDutyCycle.reset_mock()
         self.assertEqual(ctrl.update_for_temperature(78.8), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 13)
+        self.assertEqual(ctrl.current_percent, 18)
         fake_pwm.ChangeDutyCycle.assert_not_called()
 
-        # Větší ochlazení (78.0 °C, hystereze 78.5 -> 14 % > 13 %) plynule pootevře
+        # Větší ochlazení (78.0 °C, hystereze 78.5 -> 19 % > 18 %) plynule pootevře
         self.assertEqual(ctrl.update_for_temperature(78.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 14)
+        self.assertEqual(ctrl.current_percent, 19)
 
-        # Další růst teploty plynule zavře na 6 % -> 0 % (Zavřeno)
+        # Další růst teploty plynule zavře na 9 % -> 0 % (Zavřeno)
         self.assertEqual(ctrl.update_for_temperature(81.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 6)
-        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 6 %")
+        self.assertEqual(ctrl.current_percent, 9)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 9 %")
 
         self.assertEqual(ctrl.update_for_temperature(83.0), ServoControl.STATE_CLOSED)
         self.assertEqual(ctrl.current_percent, 0)
@@ -258,7 +267,7 @@ class TestServoDoorController(unittest.TestCase):
         )
 
         with mock.patch.object(ServoControl.time, "sleep", side_effect=sleeps.append):
-            ctrl.update_for_temperature(75.0)  # 25 % -> 135° -> duty 9.25 %
+            ctrl.update_for_temperature(75.0)  # 35 % -> 117° -> duty 8.55 %
 
         fake_gpio.setmode.assert_called_with("BCM")
         fake_gpio.setup.assert_called_with(18, "OUT")
@@ -266,7 +275,7 @@ class TestServoDoorController(unittest.TestCase):
         fake_pwm.start.assert_called_once_with(0)
         self.assertEqual(
             fake_pwm.ChangeDutyCycle.call_args_list,
-            [mock.call(9.25), mock.call(0)],
+            [mock.call(8.55), mock.call(0)],
         )
         self.assertEqual(sleeps, [1.2])
 
@@ -336,13 +345,13 @@ class TestServoDoorController(unittest.TestCase):
                     ],
                 )
 
-                # 25 % -> 135° -> 9.25 % -> 1850000 ns
+                # 35 % -> 117° -> 8.55 % -> 1710000 ns
                 written_events.clear()
                 ctrl.update_for_temperature(75.0)
                 self.assertEqual(
                     written_events,
                     [
-                        ("duty_cycle", "1850000"),
+                        ("duty_cycle", "1710000"),
                         ("enable", "1"),
                         ("duty_cycle", "0"),
                         ("sleep", 0.03),
@@ -445,10 +454,10 @@ class TestServoDoorController(unittest.TestCase):
         self.assertEqual(ctrl.current_angle, 180.0)
         self.assertEqual(ctrl.get_status()["mode"], "auto")
 
-        # Následné čtení teploty nastaví servo podle aktuální teploty (plynule 16 % / 151.2°, ne starých 50 %)
+        # Následné čtení teploty nastaví servo podle aktuální teploty (plynule 23 % / 138.6°, ne starých 50 %)
         self.assertEqual(ctrl.update_for_temperature(78.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 16)
-        self.assertEqual(ctrl.current_angle, 151.2)
+        self.assertEqual(ctrl.current_percent, 23)
+        self.assertEqual(ctrl.current_angle, 138.6)
 
         # Ukončení přikládání při teplotě těsně pod prahem (64.7 °C) nemá falešnou hysterezi ze zavřeno
         self.assertTrue(ctrl.toggle_prikladani())
@@ -514,6 +523,7 @@ class TestServoWebAPIAndMainSync(unittest.TestCase):
                     self.assertIn('id="servo-auto-btn"', html)
                     self.assertIn('id="servo-custom-percent-input"', html)
                     self.assertIn('id="servo-custom-set-btn"', html)
+                    self.assertIn('data-percent="35"', html)
 
                     # 2) Výchozí JSON stav přes /api/servo
                     resp_api = client.get("/api/servo")
@@ -529,15 +539,15 @@ class TestServoWebAPIAndMainSync(unittest.TestCase):
                     self.assertEqual(payload["gpio_pin"], 18)
 
                     # 3) Ruční nastavení polohy přes web a synchronizace do Main.servo_controller
-                    resp_pos = client.post("/api/servo/position", json={"percent": 25})
+                    resp_pos = client.post("/api/servo/position", json={"percent": 35})
                     self.assertEqual(resp_pos.status_code, 200)
                     self.assertEqual(resp_pos.get_json()["mode"], "manual")
-                    self.assertEqual(resp_pos.get_json()["manual_percent"], 25)
-                    self.assertEqual(resp_pos.get_json()["current_angle"], 135.0)
+                    self.assertEqual(resp_pos.get_json()["manual_percent"], 35)
+                    self.assertEqual(resp_pos.get_json()["current_angle"], 117.0)
                     Main.sync_servo_state(last_temperature=62.0)
-                    self.assertEqual(Main.servo_controller.manual_percent, 25)
-                    self.assertEqual(Main.servo_controller.current_percent, 25)
-                    self.assertEqual(Main.servo_state["current_angle"], 135.0)
+                    self.assertEqual(Main.servo_controller.manual_percent, 35)
+                    self.assertEqual(Main.servo_controller.current_percent, 35)
+                    self.assertEqual(Main.servo_state["current_angle"], 117.0)
 
                     # Vlastní ruční procento (0–100 %) přes web a synchronizace do Main.servo_controller
                     resp_pos_custom = client.post("/api/servo/position", json={"percent": 37})
@@ -842,8 +852,8 @@ class TestServoPrikladaniButtonAndWeb(unittest.TestCase):
                     Main.sync_servo_state(last_temperature=78.0)
                     self.assertFalse(Main.servo_controller.prikladani_active)
                     self.assertTrue(Main.servo_controller.enabled)
-                    self.assertEqual(Main.servo_controller.current_percent, 16)
-                    self.assertEqual(Main.servo_controller.current_angle, 151.2)
+                    self.assertEqual(Main.servo_controller.current_percent, 23)
+                    self.assertEqual(Main.servo_controller.current_angle, 138.6)
                 finally:
                     Server.server_kasa_state = None
                     Server.server_kasa_settings_path = None

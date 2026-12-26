@@ -622,7 +622,7 @@
                 line-height: 1;
             }
             .servo-gauge-tick[data-tick="0"] { left: 0; }
-            .servo-gauge-tick[data-tick="25"] { left: 25%; transform: translateX(-50%); }
+            .servo-gauge-tick[data-tick="35"] { left: 35%; transform: translateX(-50%); }
             .servo-gauge-tick[data-tick="50"] { left: 50%; transform: translateX(-50%); }
             .servo-gauge-tick[data-tick="100"] { right: 0; }
             .servo-gauge-tick.active {
@@ -830,7 +830,7 @@
                 {% endif %}
                 {% set init_width = init_pct if init_pct is not none else 0 %}
                 {% set init_tilt = (init_width / 100.0) * 65.0 %}
-                {% set init_airflow = 0.0 if (init_pct is none or init_pct <= 0) else (1.0 if init_pct >= 100 else (0.7 if init_pct >= 50 else (0.2 + (init_pct / 25.0) * 0.25))) %}
+                {% set init_airflow = 0.0 if (init_pct is none or init_pct <= 0) else (1.0 if init_pct >= 100 else (0.7 if init_pct >= 50 else (0.2 + (init_pct / 35.0) * 0.25))) %}
                 <div id="servo-visual" class="servo-visual {{ init_state_cls }}">
                     <svg id="servo-door-svg" class="servo-door-svg" viewBox="0 0 56 48" aria-hidden="true">
                         <line x1="18" y1="2" x2="18" y2="8" stroke="#aaa" stroke-width="3" stroke-linecap="round"/>
@@ -852,7 +852,7 @@
                         </div>
                         <div class="servo-gauge-ticks">
                             <span class="servo-gauge-tick {{ 'active' if init_pct == 0 else '' }}" data-tick="0">0 %</span>
-                            <span class="servo-gauge-tick {{ 'active' if init_pct == 25 else '' }}" data-tick="25">25 %</span>
+                            <span class="servo-gauge-tick {{ 'active' if init_pct == 35 else '' }}" data-tick="35">35 %</span>
                             <span class="servo-gauge-tick {{ 'active' if init_pct == 50 else '' }}" data-tick="50">50 %</span>
                             <span class="servo-gauge-tick {{ 'active' if init_pct == 100 else '' }}" data-tick="100">100 %</span>
                         </div>
@@ -1069,7 +1069,7 @@
                                 value="{{ servo_temp_50|default(65.0) }}">
                         </label>
                         <label class="kasa-field" for="servo-temp-25-input">
-                            25 % od (°C)
+                            35 % od (°C)
                             <input
                                 id="servo-temp-25-input"
                                 type="number"
@@ -1122,7 +1122,7 @@
                         <p class="servo-manual-title">Ruční test polohy dvířek:</p>
                         <div class="servo-pos-buttons">
                             <button type="button" class="servo-pos-btn" data-percent="0" onclick="setServoPosition(0)">Zavřeno (0 %)</button>
-                            <button type="button" class="servo-pos-btn" data-percent="25" onclick="setServoPosition(25)">25 %</button>
+                            <button type="button" class="servo-pos-btn" data-percent="35" onclick="setServoPosition(35)">35 %</button>
                             <button type="button" class="servo-pos-btn" data-percent="50" onclick="setServoPosition(50)">50 %</button>
                             <button type="button" class="servo-pos-btn" data-percent="100" onclick="setServoPosition(100)">100 %</button>
                             <button type="button" id="servo-auto-btn" class="servo-pos-btn {{ 'active' if servo_mode|default('auto') == 'auto' else '' }}" onclick="setServoPosition(null)">Auto</button>
@@ -1607,7 +1607,7 @@
                 } else if (pct !== null && pct >= 50) {
                     opacity = 0.7;
                 } else if (pct !== null && pct >= 1) {
-                    opacity = 0.2 + (Math.min(pct, 25) / 25) * 0.25;
+                    opacity = 0.2 + (Math.min(pct, 35) / 35) * 0.25;
                 }
                 airflow.setAttribute("opacity", opacity.toFixed(2));
             }
@@ -1748,7 +1748,7 @@
                 return;
             }
             if (!(t50 < t25 && t25 < tClosed)) {
-                setServoFeedback("Musí platit: práh 50 % < práh 25 % < práh Zavřeno.", true);
+                setServoFeedback("Musí platit: práh 50 % < práh 35 % < práh Zavřeno.", true);
                 return;
             }
             if (angleClosed < 0 || angleClosed > 180 || angleOpen < 0 || angleOpen > 180 || angleClosed === angleOpen) {
