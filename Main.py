@@ -19,6 +19,7 @@ from KasaControl import (
     KasaThermostatController,
     load_kasa_settings,
     normalize_device_switches,
+    normalize_zone_profiles,
 )
 from LedBar import LedBar
 from Pin import Pin
@@ -98,6 +99,8 @@ tmp_sensor = None
 sirena = None
 yellowLed = None
 siren_ontime = 0
+alarm_active = False
+_suppress_prikladani_on_release = False
 bar = None
 siren_stop_btn = None
 kasa_controller = None
@@ -157,6 +160,10 @@ def init_shared_state():
     """Inicializuje sdílený stav a objekty bez otevření GPIO a bez spuštění vláken."""
     global tmp_sensor, kasa_controller, kasa_state, servo_controller, servo_state
     global manager, maxTemp, averageTemp, history
+    global alarm_active, _suppress_prikladani_on_release
+
+    alarm_active = False
+    _suppress_prikladani_on_release = False
 
     _enable_w1_modules()
 
@@ -186,6 +193,7 @@ def init_shared_state():
         start_worker=False,
         enabled=True,  # Výchozí stav po zapnutí/restartu je vždy ZAPNUTO
         device_switches=saved_settings["device_switches"],
+        zone_profiles=saved_settings["zone_profiles"],
     )
     servo_controller = ServoDoorController(
         pin=servo_pin,
@@ -212,6 +220,7 @@ def init_shared_state():
         "high_middle_temp_threshold": saved_settings["high_middle_temp_threshold"],
         "high_temp_threshold": saved_settings["high_temp_threshold"],
         "device_switches": dict(saved_settings["device_switches"]),
+        "zone_profiles": {z: dict(p) for z, p in saved_settings["zone_profiles"].items()},
         "hub_connected": hub_status["hub_connected"],
         "hub_error": hub_status["hub_error"],
     })
@@ -239,7 +248,7 @@ def _publish_kasa_status():
 
 
 def sync_kasa_state(last_temperature=None):
-    """Synchronizuje hlavní přepínač, 4 prahy a přepínače hlavic Kasa z webu do řadiče."""
+    """Synchronizuje hlavní přepínač, 4 prahy, přepínače hlavic a profily zón Kasa z webu do řadiče."""
     if kasa_controller is None or kasa_state is None:
         return
 
@@ -252,6 +261,7 @@ def sync_kasa_state(last_temperature=None):
         high_mid = float(kasa_state.get("high_middle_temp_threshold", kasa_controller.high_middle_temp_threshold))
         high = float(kasa_state.get("high_temp_threshold", kasa_controller.high_temp_threshold))
         switches = normalize_device_switches(kasa_state.get("device_switches"))
+        profiles = normalize_zone_profiles(kasa_state.get("zone_profiles"))
     except Exception:
         return
 
@@ -262,6 +272,7 @@ def sync_kasa_state(last_temperature=None):
         or kasa_controller.high_middle_temp_threshold != high_mid
         or kasa_controller.high_temp_threshold != high
         or kasa_controller.device_switches != switches
+        or kasa_controller.zone_profiles != profiles
     )
     if not changed:
         return
@@ -270,6 +281,11 @@ def sync_kasa_state(last_temperature=None):
         kasa_controller.set_thresholds(low, low_mid, high_mid, high)
     except ValueError as exc:
         print(f"[kasa][warn] Neplatné prahy ze sdíleného stavu: {exc}")
+
+    try:
+        kasa_controller.set_zone_profiles(profiles)
+    except ValueError as exc:
+        print(f"[kasa][warn] Neplatné profily zón ze sdíleného stavu: {exc}")
 
     kasa_controller.set_device_switches(switches)
     kasa_controller.set_enabled(enabled)
@@ -466,15 +482,20 @@ def cleanup_system():
 
 # functions definition
 def Start_alarm():
-    global siren_ontime
+    global siren_ontime, alarm_active
     if time.time() >= siren_ontime:
         sirena.high() #siren_relay.on()
+        alarm_active = True
         print("ALARM")
     else:
         sirena.low() #siren_relay.off()
+        alarm_active = False
 
 def Stop_alarm():
-    sirena.low() #siren_relay.off()
+    global alarm_active
+    if sirena is not None:
+        sirena.low() #siren_relay.off()
+    alarm_active = False
 
 
 def prikladani(last_temperature=None):
@@ -488,18 +509,32 @@ def prikladani(last_temperature=None):
 
 
 def process_button_tick(is_pressed, pressed_for, last_temperature=None):
-    """Zpracuje jeden 0,1s krok stavu tlačítka (krátký stisk = přikládání, dlouhý = vypnutí)."""
-    global siren_ontime
+    """Zpracuje jeden 0,1s krok stavu tlačítka (krátký stisk = přikládání, siréna = pauza + vypnutí přikládání, dlouhý = vypnutí)."""
+    global siren_ontime, alarm_active, _suppress_prikladani_on_release
     if is_pressed:
-        if siren_ontime < time.time():
+        should_pause_siren = alarm_active or (
+            last_temperature is not None
+            and last_temperature >= temp_warn
+            and siren_ontime <= time.time()
+        )
+        if should_pause_siren:
             print("[log]", "Alarm was paused")
             siren_ontime = time.time() + siren_btn_shutoff
             Stop_alarm()
+            _suppress_prikladani_on_release = True
+            if servo_controller is not None and servo_controller.prikladani_active:
+                servo_controller.deactivate_prikladani(last_temperature=last_temperature)
+                _publish_servo_state()
         pressed_for += 1
         if pressed_for >= press_for_turnoff:
+            _suppress_prikladani_on_release = False
             ShutDown()
             return pressed_for, True
         return pressed_for, False
+
+    if _suppress_prikladani_on_release:
+        _suppress_prikladani_on_release = False
+        return 0, False
 
     if 0 < pressed_for <= press_for_prikladani_max:
         prikladani(last_temperature=last_temperature)

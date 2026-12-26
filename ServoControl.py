@@ -263,6 +263,49 @@ def angle_to_duty_cycle(
     return round(duty, 4)
 
 
+def compute_ramp_percent(
+    temperature: float,
+    temp_25: float = DEFAULT_TEMP_25,
+    temp_closed: float = DEFAULT_TEMP_CLOSED,
+) -> int:
+    """Spočítá plynulé otevření 25 % -> 0 % mezi prahy ``temp_25`` a ``temp_closed``."""
+    temp_val = float(temperature)
+    t25 = float(temp_25)
+    tclosed = float(temp_closed)
+    if temp_val >= tclosed:
+        return 0
+    if temp_val <= t25:
+        return 25
+    span = tclosed - t25
+    if span <= 0:
+        return 0
+    ratio = (tclosed - temp_val) / span
+    pct = int(math.floor(25.0 * ratio + 0.5))
+    return max(1, min(25, pct))
+
+
+def _percent_to_state(percent: int) -> Optional[str]:
+    pct = int(percent)
+    if pct == 0:
+        return STATE_CLOSED
+    if 1 <= pct <= 25:
+        return STATE_OPEN_25
+    if pct == 50:
+        return STATE_OPEN_50
+    if pct == 100:
+        return STATE_OPEN_100
+    return PERCENT_TO_STATE.get(pct)
+
+
+def _format_percent_label(percent: Optional[int]) -> str:
+    if percent is None:
+        return "Čeká na čidlo"
+    pct = int(percent)
+    if pct == 0:
+        return STATE_LABELS[STATE_CLOSED]
+    return f"Otevřeno {pct} %"
+
+
 class SysfsHardwarePWM:
     """Hardwarové PWM přes Linux sysfs (/sys/class/pwm) s nanosekundovou přesností."""
 
@@ -489,6 +532,33 @@ class ServoDoorController:
         with self._lock:
             return self._compute_state_locked(float(temperature))
 
+    def compute_percent(self, temperature: float) -> int:
+        """Vyhodnotí cílové procento otevření (s plynulým přivíráním 25 % -> 0 %)."""
+        with self._lock:
+            return self._compute_target_locked(float(temperature))[1]
+
+    def _compute_target_locked(self, temperature: float) -> Tuple[str, int]:
+        target_state = self._compute_state_locked(temperature)
+        if target_state != STATE_OPEN_25:
+            return target_state, STATE_TO_PERCENT[target_state]
+
+        raw_pct = compute_ramp_percent(temperature, self.temp_25, self.temp_closed)
+        if self._current_state == STATE_OPEN_25 and self._current_percent is not None:
+            # Při růstu teploty (přivírání) reagujeme okamžitě bez hystereze
+            if raw_pct <= self._current_percent:
+                return STATE_OPEN_25, raw_pct
+            # Při chladnutí (pootevírání v rampě 1–25 %) držíme hysterezi proti kmitání serva
+            hyst_pct = compute_ramp_percent(
+                temperature + self.hysteresis,
+                self.temp_25,
+                self.temp_closed,
+            )
+            if hyst_pct > self._current_percent:
+                return STATE_OPEN_25, hyst_pct
+            return STATE_OPEN_25, self._current_percent
+
+        return STATE_OPEN_25, raw_pct
+
     def _compute_state_locked(self, temperature: float) -> str:
         if temperature >= self.temp_closed:
             raw_state = STATE_CLOSED
@@ -525,7 +595,12 @@ class ServoDoorController:
                 break
         return STATE_ORDER[idx]
 
-    def _move_to_percent_locked(self, percent: int, force: bool = False) -> bool:
+    def _move_to_percent_locked(
+        self,
+        percent: int,
+        force: bool = False,
+        state: Optional[str] = None,
+    ) -> bool:
         if not force and self._current_percent == percent:
             return False
 
@@ -540,9 +615,9 @@ class ServoDoorController:
 
         self._current_percent = int(percent)
         self._current_angle = angle
-        self._current_state = PERCENT_TO_STATE.get(int(percent))
+        self._current_state = state if state is not None else _percent_to_state(int(percent))
 
-        label = STATE_LABELS.get(self._current_state or "", f"{percent} %")
+        label = _format_percent_label(self._current_percent)
         print(f"[servo] Dvířka -> {label} ({percent} %, {angle:.1f}°, PWM {duty:.2f} %)")
         return True
 
@@ -566,9 +641,9 @@ class ServoDoorController:
                 else:
                     return self._current_state
 
-            target_state = self._compute_state_locked(temp_val)
-            if target_state != self._current_state:
-                moved = self._move_to_percent_locked(STATE_TO_PERCENT[target_state])
+            target_state, target_percent = self._compute_target_locked(temp_val)
+            if target_state != self._current_state or target_percent != self._current_percent:
+                moved = self._move_to_percent_locked(target_percent, state=target_state)
                 if not moved:
                     self._current_state = target_state
             return target_state
@@ -704,22 +779,13 @@ class ServoDoorController:
                 label = "Přikládání (Zavřeno)"
             elif self._manual_percent is not None:
                 mode = "manual"
-                if self._current_state is not None:
-                    label = STATE_LABELS.get(self._current_state, "Neznámý stav")
-                else:
-                    label = "Čeká na čidlo"
+                label = _format_percent_label(self._current_percent)
             elif self._enabled:
                 mode = "auto"
-                if self._current_state is not None:
-                    label = STATE_LABELS.get(self._current_state, "Neznámý stav")
-                else:
-                    label = "Čeká na čidlo"
+                label = _format_percent_label(self._current_percent)
             else:
                 mode = "off"
-                if self._current_state is not None:
-                    label = STATE_LABELS.get(self._current_state, "Neznámý stav")
-                else:
-                    label = "Čeká na čidlo"
+                label = _format_percent_label(self._current_percent)
 
             return {
                 "enabled": self._enabled,

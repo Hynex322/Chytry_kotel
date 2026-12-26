@@ -9,9 +9,11 @@ from KasaControl import (
     DEFAULT_HIGH_TEMP_THRESHOLD,
     DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD,
     DEFAULT_LOW_TEMP_THRESHOLD,
+    EDITABLE_ZONES,
     TOGGLEABLE_THERMOSTATS,
     load_kasa_settings,
     normalize_device_switches,
+    normalize_zone_profiles,
     save_kasa_settings,
 )
 from ServoControl import (
@@ -65,6 +67,7 @@ def _ensure_kasa_state():
             "high_middle_temp_threshold": settings["high_middle_temp_threshold"],
             "high_temp_threshold": settings["high_temp_threshold"],
             "device_switches": dict(settings["device_switches"]),
+            "zone_profiles": {z: dict(p) for z, p in settings["zone_profiles"].items()},
             "hub_connected": None,
             "hub_error": None,
         }
@@ -86,6 +89,7 @@ def _kasa_state_payload():
         ),
         "high_temp_threshold": float(state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD)),
         "device_switches": normalize_device_switches(state.get("device_switches")),
+        "zone_profiles": normalize_zone_profiles(state.get("zone_profiles")),
         "hub_connected": None if raw_connected is None else bool(raw_connected),
         "hub_error": str(raw_error) if raw_error else None,
     }
@@ -180,6 +184,7 @@ def index():
         kasa_high_middle_temp=kasa_payload["high_middle_temp_threshold"],
         kasa_high_temp=kasa_payload["high_temp_threshold"],
         kasa_device_switches=kasa_payload["device_switches"],
+        kasa_zone_profiles=kasa_payload["zone_profiles"],
         kasa_toggleable_thermostats=list(TOGGLEABLE_THERMOSTATS),
         kasa_hub_connected=kasa_payload["hub_connected"],
         kasa_hub_error=kasa_payload["hub_error"],
@@ -234,6 +239,7 @@ def api_kasa_thresholds():
             high_raw,
             device_switches=state.get("device_switches"),
             settings_path=server_kasa_settings_path,
+            zone_profiles=state.get("zone_profiles"),
         )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -282,12 +288,44 @@ def api_kasa_device_toggle():
             state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD),
             device_switches=switches,
             settings_path=server_kasa_settings_path,
+            zone_profiles=state.get("zone_profiles"),
         )
     except (ValueError, OSError) as exc:
         return jsonify({"error": f"Nepodařilo se uložit stav hlavice: {exc}"}), 500
 
     # Přiřazení nového dictu zajistí propagaci přes multiprocessing.Manager.dict
     state["device_switches"] = dict(saved["device_switches"])
+    return jsonify(_kasa_state_payload())
+
+
+@app.route("/api/kasa/profiles", methods=["POST"])
+def api_kasa_profiles():
+    state = _ensure_kasa_state()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Očekávám JSON objekt s teplotními profily."}), 400
+
+    raw_profiles = data.get("zone_profiles")
+    if raw_profiles is None and any(zone in data for zone in EDITABLE_ZONES):
+        raw_profiles = data
+
+    try:
+        saved, _ = save_kasa_settings(
+            state.get("low_temp_threshold", DEFAULT_LOW_TEMP_THRESHOLD),
+            state.get("low_middle_temp_threshold", DEFAULT_LOW_MIDDLE_TEMP_THRESHOLD),
+            state.get("high_middle_temp_threshold", DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD),
+            state.get("high_temp_threshold", DEFAULT_HIGH_TEMP_THRESHOLD),
+            device_switches=state.get("device_switches"),
+            settings_path=server_kasa_settings_path,
+            zone_profiles=raw_profiles,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except OSError as exc:
+        return jsonify({"error": f"Nepodařilo se uložit teplotní profily: {exc}"}), 500
+
+    # Přiřazení nového dictu zajistí propagaci přes multiprocessing.Manager.dict
+    state["zone_profiles"] = {z: dict(p) for z, p in saved["zone_profiles"].items()}
     return jsonify(_kasa_state_payload())
 
 

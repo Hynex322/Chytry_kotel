@@ -164,13 +164,89 @@ class TestServoDoorController(unittest.TestCase):
 
         # Hystereze při chladnutí: při 82.6 °C (> 83.0 - 0.5) zůstává zavřeno
         self.assertEqual(ctrl.update_for_temperature(82.6), ServoControl.STATE_CLOSED)
-        # Při 82.5 °C (<= 83.0 - 0.5) povolí na 25 %
+        # Při 82.5 °C (<= 83.0 - 0.5) se plynule pootevře na 2 %
         self.assertEqual(ctrl.update_for_temperature(82.5), ServoControl.STATE_OPEN_25)
-        # Při 74.6 °C zůstává 25 %, při 74.5 °C přejde na 50 %
+        self.assertEqual(ctrl.current_percent, 2)
+        # Při 74.6 °C zůstává v zóně 25 % (plynule otevřeno na 25 %), při 74.5 °C přejde na 50 %
         self.assertEqual(ctrl.update_for_temperature(74.6), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 25)
         self.assertEqual(ctrl.update_for_temperature(74.5), ServoControl.STATE_OPEN_50)
         # Skokové ochlazení pod 64.5 °C přejde rovnou na 100 %
         self.assertEqual(ctrl.update_for_temperature(50.0), ServoControl.STATE_OPEN_100)
+
+    def test_smooth_closing_between_25_and_0(self):
+        expected = {
+            75.0: 25,
+            76.0: 22,
+            77.0: 19,
+            78.0: 16,
+            79.0: 13,
+            80.0: 9,
+            81.0: 6,
+            82.0: 3,
+            82.5: 2,
+            82.9: 1,
+            83.0: 0,
+        }
+        for temp, exp_pct in expected.items():
+            self.assertEqual(
+                ServoControl.compute_ramp_percent(temp, 75.0, 83.0),
+                exp_pct,
+                f"Chybné plynulé procento pro {temp} °C",
+            )
+
+        fake_gpio, fake_pwm = _make_fake_gpio()
+        ctrl = ServoControl.ServoDoorController(
+            pin=18,
+            temp_50=65.0,
+            temp_25=75.0,
+            temp_closed=83.0,
+            hysteresis=0.5,
+            settle_time=0.0,
+            gpio_module=fake_gpio,
+        )
+
+        # Plynulé přivírání při růstu teploty 75 -> 77 -> 79 -> 81 -> 83 °C
+        self.assertEqual(ctrl.update_for_temperature(75.0), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 25)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 25 %")
+
+        self.assertEqual(ctrl.update_for_temperature(77.0), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 19)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 19 %")
+
+        self.assertEqual(ctrl.update_for_temperature(79.0), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 13)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 13 %")
+
+        # Malý pokles teploty o 0.2 °C (v rámci hystereze 0.5 °C) nesmí pootevřít ani pohnout PWM
+        fake_pwm.ChangeDutyCycle.reset_mock()
+        self.assertEqual(ctrl.update_for_temperature(78.8), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 13)
+        fake_pwm.ChangeDutyCycle.assert_not_called()
+
+        # Větší ochlazení (78.0 °C, hystereze 78.5 -> 14 % > 13 %) plynule pootevře
+        self.assertEqual(ctrl.update_for_temperature(78.0), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 14)
+
+        # Další růst teploty plynule zavře na 6 % -> 0 % (Zavřeno)
+        self.assertEqual(ctrl.update_for_temperature(81.0), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 6)
+        self.assertEqual(ctrl.get_status()["label"], "Otevřeno 6 %")
+
+        self.assertEqual(ctrl.update_for_temperature(83.0), ServoControl.STATE_CLOSED)
+        self.assertEqual(ctrl.current_percent, 0)
+        self.assertEqual(ctrl.get_status()["label"], "Zavřeno")
+
+        # Hystereze ze zavřeno: při 82.6 drží 0 %, při 82.5 plynule pootevře na 2 %
+        self.assertEqual(ctrl.update_for_temperature(82.6), ServoControl.STATE_CLOSED)
+        self.assertEqual(ctrl.current_percent, 0)
+        self.assertEqual(ctrl.update_for_temperature(82.5), ServoControl.STATE_OPEN_25)
+        self.assertEqual(ctrl.current_percent, 2)
+
+        # Ochladí se pod 74.5 -> skok na 50 %
+        self.assertEqual(ctrl.update_for_temperature(74.5), ServoControl.STATE_OPEN_50)
+        self.assertEqual(ctrl.current_percent, 50)
 
     def test_pwm_sequence_detach_and_cleanup(self):
         fake_gpio, fake_pwm = _make_fake_gpio()
@@ -182,7 +258,7 @@ class TestServoDoorController(unittest.TestCase):
         )
 
         with mock.patch.object(ServoControl.time, "sleep", side_effect=sleeps.append):
-            ctrl.update_for_temperature(76.0)  # 25 % -> 135° -> duty 9.25 %
+            ctrl.update_for_temperature(75.0)  # 25 % -> 135° -> duty 9.25 %
 
         fake_gpio.setmode.assert_called_with("BCM")
         fake_gpio.setup.assert_called_with(18, "OUT")
@@ -262,7 +338,7 @@ class TestServoDoorController(unittest.TestCase):
 
                 # 25 % -> 135° -> 9.25 % -> 1850000 ns
                 written_events.clear()
-                ctrl.update_for_temperature(78.0)
+                ctrl.update_for_temperature(75.0)
                 self.assertEqual(
                     written_events,
                     [
@@ -369,10 +445,10 @@ class TestServoDoorController(unittest.TestCase):
         self.assertEqual(ctrl.current_angle, 180.0)
         self.assertEqual(ctrl.get_status()["mode"], "auto")
 
-        # Následné čtení teploty nastaví servo podle aktuální teploty (25 % / 135°, ne starých 50 %)
+        # Následné čtení teploty nastaví servo podle aktuální teploty (plynule 16 % / 151.2°, ne starých 50 %)
         self.assertEqual(ctrl.update_for_temperature(78.0), ServoControl.STATE_OPEN_25)
-        self.assertEqual(ctrl.current_percent, 25)
-        self.assertEqual(ctrl.current_angle, 135.0)
+        self.assertEqual(ctrl.current_percent, 16)
+        self.assertEqual(ctrl.current_angle, 151.2)
 
         # Ukončení přikládání při teplotě těsně pod prahem (64.7 °C) nemá falešnou hysterezi ze zavřeno
         self.assertTrue(ctrl.toggle_prikladani())
@@ -615,6 +691,71 @@ class TestServoPrikladaniButtonAndWeb(unittest.TestCase):
                 finally:
                     Main.cleanup_system()
 
+    def test_siren_deactivation_suppresses_and_deactivates_prikladani(self):
+        fake_gpio, _ = _make_fake_gpio()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kasa_settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            servo_settings_path = os.path.join(tmpdir, "servo_settings.json")
+            with mock.patch.object(Main, "GPIO", fake_gpio), \
+                 mock.patch.object(ServoControl, "GPIO", fake_gpio), \
+                 mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"), \
+                 mock.patch.object(Main, "KASA_SETTINGS_PATH", kasa_settings_path), \
+                 mock.patch.object(Main, "SERVO_SETTINGS_PATH", servo_settings_path), \
+                 mock.patch.object(Main, "sirena", mock.MagicMock()), \
+                 mock.patch.object(Main, "Stop_alarm", wraps=Main.Stop_alarm) as stop_alarm_mock, \
+                 mock.patch.object(Main, "ShutDown") as shutdown_mock:
+                Main._stop_event.clear()
+                Main.init_shared_state()
+                Main.servo_controller.settle_time = 0.0
+                Main.siren_ontime = 0
+                try:
+                    # 1) Běžná teplota (55 °C, alarm neaktivní): krátký stisk přepne přikládání BEZ pauzy sirény
+                    Main.servo_controller.update_for_temperature(55.0)
+                    Main._publish_servo_state()
+                    pressed_for, should_exit = Main.process_button_tick(True, 0, last_temperature=55.0)
+                    self.assertFalse(should_exit)
+                    pressed_for, should_exit = Main.process_button_tick(False, pressed_for, last_temperature=55.0)
+                    self.assertFalse(should_exit)
+                    self.assertEqual(Main.siren_ontime, 0)
+                    stop_alarm_mock.assert_not_called()
+                    self.assertTrue(Main.servo_controller.prikladani_active)
+
+                    # 2) Přikládání je aktivní a sepne alarm (86 °C): stisk vypne sirénu A deaktivuje přikládání
+                    Main.Start_alarm()
+                    self.assertTrue(Main.alarm_active)
+                    for _ in range(3):
+                        pressed_for, should_exit = Main.process_button_tick(True, pressed_for, last_temperature=86.0)
+                        self.assertFalse(should_exit)
+                    # Po uvolnění se přikládání nesmí znovu aktivovat
+                    pressed_for, should_exit = Main.process_button_tick(False, pressed_for, last_temperature=86.0)
+                    self.assertFalse(should_exit)
+                    self.assertEqual(pressed_for, 0)
+                    stop_alarm_mock.assert_called_once()
+                    self.assertGreater(Main.siren_ontime, Main.time.time())
+                    self.assertFalse(Main.alarm_active)
+                    self.assertFalse(Main.servo_controller.prikladani_active)
+                    self.assertTrue(Main.servo_controller.enabled)
+                    self.assertEqual(Main.servo_state["mode"], "auto")
+                    self.assertFalse(Main.servo_state["prikladani_active"])
+
+                    # 3) Siréna zní při deaktivovaném přikládání: stisk + puštění sirénu ztiší a přikládání NEZAPNE
+                    stop_alarm_mock.reset_mock()
+                    Main.siren_ontime = 0
+                    Main.Start_alarm()
+                    self.assertTrue(Main.alarm_active)
+                    for _ in range(5):
+                        pressed_for, should_exit = Main.process_button_tick(True, pressed_for, last_temperature=86.0)
+                        self.assertFalse(should_exit)
+                    pressed_for, should_exit = Main.process_button_tick(False, pressed_for, last_temperature=86.0)
+                    self.assertFalse(should_exit)
+                    stop_alarm_mock.assert_called_once()
+                    self.assertFalse(Main.alarm_active)
+                    self.assertFalse(Main.servo_controller.prikladani_active)
+                    self.assertTrue(Main.servo_controller.enabled)
+                    shutdown_mock.assert_not_called()
+                finally:
+                    Main.cleanup_system()
+
     def test_web_api_prikladani_sync_roundtrip(self):
         fake_gpio, _ = _make_fake_gpio()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -674,8 +815,8 @@ class TestServoPrikladaniButtonAndWeb(unittest.TestCase):
                     Main.sync_servo_state(last_temperature=78.0)
                     self.assertFalse(Main.servo_controller.prikladani_active)
                     self.assertTrue(Main.servo_controller.enabled)
-                    self.assertEqual(Main.servo_controller.current_percent, 25)
-                    self.assertEqual(Main.servo_controller.current_angle, 135.0)
+                    self.assertEqual(Main.servo_controller.current_percent, 16)
+                    self.assertEqual(Main.servo_controller.current_angle, 151.2)
                 finally:
                     Server.server_kasa_state = None
                     Server.server_kasa_settings_path = None

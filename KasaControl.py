@@ -63,6 +63,9 @@ TOGGLEABLE_THERMOSTATS: Tuple[str, ...] = (
     "Hynkův pokoj",
 )
 
+MIN_PROFILE_TEMP = 5.0
+MAX_PROFILE_TEMP = 30.0
+
 ZONE_OFF = "off"
 ZONE_LOW_MIDDLE = "low_middle"
 ZONE_MIDDLE = "middle"
@@ -75,6 +78,12 @@ ZONE_ORDER: Tuple[str, ...] = (
     ZONE_MIDDLE,
     ZONE_HIGH_MIDDLE,
     ZONE_OVERHEAT,
+)
+
+EDITABLE_ZONES: Tuple[str, ...] = (
+    ZONE_LOW_MIDDLE,
+    ZONE_MIDDLE,
+    ZONE_HIGH_MIDDLE,
 )
 
 # Cílové teploty jednotlivých hlavic pro zóny 2, 3 a 4
@@ -161,6 +170,70 @@ def validate_thresholds(
     return low, low_middle, high_middle, high
 
 
+def get_default_zone_profiles() -> Dict[str, Dict[str, float]]:
+    """Vrátí výchozí teplotní profily pro upravitelné zóny 2, 3 a 4."""
+    return {zone: dict(ZONE_PROFILES[zone]) for zone in EDITABLE_ZONES}
+
+
+def validate_zone_profiles(raw_profiles: Any) -> Dict[str, Dict[str, float]]:
+    """Zvaliduje cílové teploty hlavic pro zóny low_middle, middle a high_middle."""
+    if not isinstance(raw_profiles, dict):
+        raise ValueError("Profily teplot hlavic musí být objekt (slovník zón).")
+
+    profiles = get_default_zone_profiles()
+    for zone in EDITABLE_ZONES:
+        if zone not in raw_profiles:
+            continue
+        raw_zone = raw_profiles[zone]
+        if not isinstance(raw_zone, dict):
+            raise ValueError(f"Profil zóny '{zone}' musí být objekt (slovník hlavic).")
+        lookup = {str(k).strip().lower(): v for k, v in raw_zone.items()}
+        for alias in TOGGLEABLE_THERMOSTATS:
+            key = alias.strip().lower()
+            if key not in lookup:
+                continue
+            raw_val = lookup[key]
+            try:
+                temp = round(float(raw_val), 1)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Teplota pro '{alias}' v zóně '{zone}' musí být platné číslo."
+                ) from exc
+            if not math.isfinite(temp) or temp < MIN_PROFILE_TEMP or temp > MAX_PROFILE_TEMP:
+                raise ValueError(
+                    f"Teplota pro '{alias}' v zóně '{zone}' musí být v rozsahu "
+                    f"{MIN_PROFILE_TEMP:.0f} až {MAX_PROFILE_TEMP:.0f} °C."
+                )
+            profiles[zone][alias] = temp
+    return profiles
+
+
+def normalize_zone_profiles(
+    raw_profiles: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Dict[str, float]]:
+    """Normalizuje profily teplot bez vyhození výjimky (chybějící/neplatné hodnoty nahradí výchozími)."""
+    profiles = get_default_zone_profiles()
+    if not isinstance(raw_profiles, dict):
+        return profiles
+
+    for zone in EDITABLE_ZONES:
+        raw_zone = raw_profiles.get(zone)
+        if not isinstance(raw_zone, dict):
+            continue
+        lookup = {str(k).strip().lower(): v for k, v in raw_zone.items()}
+        for alias in TOGGLEABLE_THERMOSTATS:
+            key = alias.strip().lower()
+            if key not in lookup:
+                continue
+            try:
+                temp = round(float(lookup[key]), 1)
+                if math.isfinite(temp) and MIN_PROFILE_TEMP <= temp <= MAX_PROFILE_TEMP:
+                    profiles[zone][alias] = temp
+            except (TypeError, ValueError):
+                continue
+    return profiles
+
+
 def load_kasa_settings(
     settings_path: Optional[str] = None,
     default_low: float = DEFAULT_LOW_TEMP_THRESHOLD,
@@ -168,7 +241,7 @@ def load_kasa_settings(
     default_high_middle: float = DEFAULT_HIGH_MIDDLE_TEMP_THRESHOLD,
     default_high: float = DEFAULT_HIGH_TEMP_THRESHOLD,
 ) -> Tuple[Dict[str, Any], str]:
-    """Načte uložené prahy a přepínače hlavic z JSON souboru; při chybě vrátí výchozí."""
+    """Načte uložené prahy, přepínače hlavic a profily zón z JSON souboru; při chybě vrátí výchozí."""
     resolved = os.path.expanduser(settings_path) if settings_path else get_default_settings_path()
     defaults: Dict[str, Any] = {
         "low_temp_threshold": float(default_low),
@@ -176,6 +249,7 @@ def load_kasa_settings(
         "high_middle_temp_threshold": float(default_high_middle),
         "high_temp_threshold": float(default_high),
         "device_switches": get_default_device_switches(),
+        "zone_profiles": get_default_zone_profiles(),
     }
 
     if not os.path.isfile(resolved):
@@ -212,6 +286,7 @@ def load_kasa_settings(
             raw_high,
         )
         switches = normalize_device_switches(data.get("device_switches"))
+        profiles = normalize_zone_profiles(data.get("zone_profiles"))
         return (
             {
                 "low_temp_threshold": low,
@@ -219,6 +294,7 @@ def load_kasa_settings(
                 "high_middle_temp_threshold": high_middle,
                 "high_temp_threshold": high,
                 "device_switches": switches,
+                "zone_profiles": profiles,
             },
             resolved,
         )
@@ -234,8 +310,9 @@ def save_kasa_settings(
     high_temp_threshold: Any,
     device_switches: Optional[Dict[str, Any]] = None,
     settings_path: Optional[str] = None,
+    zone_profiles: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], str]:
-    """Validuje a atomicky uloží 4 prahové teploty a přepínače hlavic do JSON souboru."""
+    """Validuje a atomicky uloží 4 prahové teploty, přepínače hlavic a profily zón do JSON souboru."""
     low, low_middle, high_middle, high = validate_thresholds(
         low_temp_threshold,
         low_middle_temp_threshold,
@@ -244,12 +321,21 @@ def save_kasa_settings(
     )
     resolved = os.path.expanduser(settings_path) if settings_path else get_default_settings_path()
 
-    # Pokud přepínače nebyly předány, zachováme stávající uložené hodnoty (nebo výchozí True).
-    if device_switches is None:
+    # Pokud přepínače nebo profily nebyly předány, zachováme stávající uložené hodnoty.
+    if device_switches is None or zone_profiles is None:
         existing, _ = load_kasa_settings(settings_path=resolved)
+    else:
+        existing = {}
+
+    if device_switches is None:
         switches = normalize_device_switches(existing.get("device_switches"))
     else:
         switches = normalize_device_switches(device_switches)
+
+    if zone_profiles is None:
+        profiles = normalize_zone_profiles(existing.get("zone_profiles"))
+    else:
+        profiles = validate_zone_profiles(zone_profiles)
 
     parent_dir = os.path.dirname(os.path.abspath(resolved))
     if parent_dir:
@@ -261,6 +347,7 @@ def save_kasa_settings(
         "high_middle_temp_threshold": high_middle,
         "high_temp_threshold": high,
         "device_switches": switches,
+        "zone_profiles": profiles,
     }
     tmp_path = f"{resolved}.{os.getpid()}.tmp"
     try:
@@ -432,9 +519,14 @@ def _is_child_enabled_by_switch(alias: str, device_switches: Dict[str, bool]) ->
     return True
 
 
-def _lookup_profile_temperature(zone: str, alias: str) -> Optional[float]:
+def _lookup_profile_temperature(
+    zone: str,
+    alias: str,
+    zone_profiles: Optional[Dict[str, Dict[str, float]]] = None,
+) -> Optional[float]:
     """Vrátí cílovou teplotu hlavice pro danou zónu (case-insensitive podle aliasu)."""
-    profile = ZONE_PROFILES.get(zone)
+    source = zone_profiles if zone_profiles is not None else ZONE_PROFILES
+    profile = source.get(zone)
     if not profile:
         return None
     alias_lower = str(alias or "").strip().lower()
@@ -677,6 +769,7 @@ async def apply_zone_profile(
     zone: str,
     device_switches: Optional[Dict[str, bool]] = None,
     overheat_temp: float = DEFAULT_HIGH_TARGET_TEMP,
+    zone_profiles: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> Dict[str, Any]:
     """Připojí se ke KH100 a nastaví hlavice KE100 podle zvolené teplotní zóny.
 
@@ -729,7 +822,7 @@ async def apply_zone_profile(
                 elif zone == ZONE_OVERHEAT:
                     changed, msg = await _set_child_target_temperature(child, overheat_temp)
                 else:
-                    desired_temp = _lookup_profile_temperature(zone, alias)
+                    desired_temp = _lookup_profile_temperature(zone, alias, zone_profiles=zone_profiles)
                     if desired_temp is None:
                         skipped.append(f"{alias}: není v profilu zóny {zone}")
                         continue
@@ -844,6 +937,7 @@ class KasaThermostatController:
         start_worker: bool = True,
         enabled: bool = True,
         device_switches: Optional[Dict[str, Any]] = None,
+        zone_profiles: Optional[Dict[str, Any]] = None,
     ) -> None:
         low, low_mid, high_mid, high = validate_thresholds(
             low_temp_threshold,
@@ -870,6 +964,7 @@ class KasaThermostatController:
 
         self._enabled: bool = bool(enabled)
         self._device_switches: Dict[str, bool] = normalize_device_switches(device_switches)
+        self._zone_profiles: Dict[str, Dict[str, float]] = normalize_zone_profiles(zone_profiles)
         self._desired_zone: Optional[str] = None
         self._applied_zone: Optional[str] = None
         self._last_attempt_zone: Optional[str] = None
@@ -899,6 +994,11 @@ class KasaThermostatController:
     def device_switches(self) -> Dict[str, bool]:
         with self._lock:
             return dict(self._device_switches)
+
+    @property
+    def zone_profiles(self) -> Dict[str, Dict[str, float]]:
+        with self._lock:
+            return {zone: dict(temps) for zone, temps in self._zone_profiles.items()}
 
     @property
     def desired_zone(self) -> Optional[str]:
@@ -1006,6 +1106,25 @@ class KasaThermostatController:
             self._device_switches = normalized
             print(f"[kasa] Aktualizovány přepínače hlavic: {normalized}")
             if re_enabled and self._desired_zone is not None:
+                self._applied_zone = None
+                self._last_attempt_zone = None
+                self._last_attempt_ts = 0.0
+                if self._enabled:
+                    should_wake = True
+
+        if should_wake:
+            self._wakeup.set()
+
+    def set_zone_profiles(self, zone_profiles: Dict[str, Any]) -> None:
+        """Validuje a za běhu aktualizuje cílové teploty hlavic pro jednotlivé zóny."""
+        validated = validate_zone_profiles(zone_profiles)
+        should_wake = False
+        with self._lock:
+            if self._zone_profiles == validated:
+                return
+            self._zone_profiles = validated
+            print("[kasa] Aktualizovány teplotní profily zón.")
+            if self._desired_zone in EDITABLE_ZONES:
                 self._applied_zone = None
                 self._last_attempt_zone = None
                 self._last_attempt_ts = 0.0
@@ -1164,6 +1283,7 @@ class KasaThermostatController:
 
         with self._lock:
             switches_snapshot = dict(self._device_switches)
+            profiles_snapshot = {zone: dict(temps) for zone, temps in self._zone_profiles.items()}
 
         try:
             result = asyncio.run(
@@ -1172,12 +1292,17 @@ class KasaThermostatController:
                     zone,
                     device_switches=switches_snapshot,
                     overheat_temp=self.high_target_temp,
+                    zone_profiles=profiles_snapshot,
                 )
             )
             now = time.monotonic()
             if result["all_ok"]:
                 with self._lock:
-                    if self._device_switches == switches_snapshot and self._desired_zone == zone:
+                    if (
+                        self._device_switches == switches_snapshot
+                        and self._zone_profiles == profiles_snapshot
+                        and self._desired_zone == zone
+                    ):
                         self._applied_zone = zone
                     self._last_error = None
                     self._hub_connected = True

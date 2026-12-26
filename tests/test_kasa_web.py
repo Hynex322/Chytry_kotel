@@ -142,6 +142,9 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertIn('id="kasa-low-middle-input"', html)
                             self.assertIn('id="kasa-high-middle-input"', html)
                             self.assertIn('id="kasa-high-input"', html)
+                            self.assertIn('id="kasa-profiles-toggle-btn"', html)
+                            self.assertIn('id="kasa-profiles-panel"', html)
+                            self.assertIn('class="kasa-profile-input"', html)
                             for alias in KasaControl.TOGGLEABLE_THERMOSTATS:
                                 self.assertIn(f'data-alias="{alias}"', html)
                             for label in ("Kubův pokoj", "Ložnice", "Koupelna patro", "Pracovna", "Hynkův pokoj"):
@@ -165,6 +168,7 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                                         "Term.pracovna": True,
                                         "Hynkův pokoj": True,
                                     },
+                                    "zone_profiles": KasaControl.get_default_zone_profiles(),
                                     "hub_connected": False,
                                     "hub_error": mock.ANY,
                                 },
@@ -233,6 +237,39 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertEqual(Main.kasa_controller.high_middle_temp_threshold, 72.0)
                             self.assertEqual(Main.kasa_controller.high_temp_threshold, 82.5)
 
+                            # 5b) Neplatný profil -> HTTP 400
+                            resp_prof_bad = client.post(
+                                "/api/kasa/profiles",
+                                json={"zone_profiles": {"low_middle": {"Termostat u Kuby": 35.0}}},
+                            )
+                            self.assertEqual(resp_prof_bad.status_code, 400)
+
+                            # 5c) Uložení platných profilů -> disk i řadič
+                            custom_profiles = KasaControl.get_default_zone_profiles()
+                            custom_profiles["low_middle"]["Termostat u Kuby"] = 17.5
+                            custom_profiles["middle"]["Hynkův pokoj"] = 23.0
+                            custom_profiles["high_middle"]["Term.pracovna"] = 25.5
+                            resp_prof_ok = client.post(
+                                "/api/kasa/profiles",
+                                json={"zone_profiles": custom_profiles},
+                            )
+                            self.assertEqual(resp_prof_ok.status_code, 200)
+                            Main.sync_kasa_state()
+                            self.assertEqual(Main.kasa_controller.zone_profiles, custom_profiles)
+
+                            # Změna prahů nesmí přepsat uložené profily
+                            resp_save_again = client.post(
+                                "/api/kasa/thresholds",
+                                json={
+                                    "low_temp_threshold": 48.0,
+                                    "low_middle_temp_threshold": 58.0,
+                                    "high_middle_temp_threshold": 72.0,
+                                    "high_temp_threshold": 82.5,
+                                },
+                            )
+                            self.assertEqual(resp_save_again.status_code, 200)
+                            self.assertEqual(resp_save_again.get_json()["zone_profiles"], custom_profiles)
+
                             with open(settings_path, "r", encoding="utf-8") as fh:
                                 saved_disk = json.load(fh)
                             self.assertEqual(saved_disk["low_temp_threshold"], 48.0)
@@ -240,13 +277,14 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertEqual(saved_disk["high_middle_temp_threshold"], 72.0)
                             self.assertEqual(saved_disk["high_temp_threshold"], 82.5)
                             self.assertFalse(saved_disk["device_switches"]["Termostat u Kuby"])
+                            self.assertEqual(saved_disk["zone_profiles"], custom_profiles)
                         finally:
                             Server.server_kasa_state = None
                             Server.server_kasa_settings_path = None
                             Main.cleanup_system()
 
                         # 6) Simulace restartu zařízení:
-                        #    - 4 uložené prahy i přepínače hlavic zůstávají zachovány
+                        #    - 4 uložené prahy, přepínače hlavic i profily zůstávají zachovány
                         #    - hlavní automatické ovládání Kasa je po restartu opět ZAPNUTO!
                         Main._stop_event.clear()
                         Main.init_shared_state()
@@ -259,6 +297,7 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             self.assertEqual(Main.kasa_controller.high_temp_threshold, 82.5)
                             self.assertFalse(Main.kasa_controller.device_switches["Termostat u Kuby"])
                             self.assertTrue(Main.kasa_controller.device_switches["Hynkův pokoj"])
+                            self.assertEqual(Main.kasa_controller.zone_profiles, custom_profiles)
                         finally:
                             Server.server_kasa_state = None
                             Server.server_kasa_settings_path = None

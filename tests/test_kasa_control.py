@@ -463,5 +463,42 @@ class TestKasaThermostatZones(unittest.TestCase):
                 self.assertIsNone(ctrl.hub_error)
 
 
+class TestKasaZoneProfiles(unittest.TestCase):
+    def test_custom_zone_profiles_applied_to_heads(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "kasa_config.json")
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "hub_host": "192.168.1.50",
+                        "username": "user@example.com",
+                        "password": "secret",
+                    },
+                    fh,
+                )
+
+            heads = make_five_real_heads()
+            heads_by_alias = {h.alias: h for h in heads}
+            fake_kasa = make_fake_kasa_module(lambda host, creds: FakeKH100Hub(host, heads))
+
+            custom_profiles = KasaControl.get_default_zone_profiles()
+            custom_profiles[KasaControl.ZONE_MIDDLE]["Termostat u Kuby"] = 19.5
+            custom_profiles[KasaControl.ZONE_MIDDLE]["Term.pracovna"] = 24.0
+
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                ctrl = KasaControl.KasaThermostatController(
+                    config_path=cfg_path,
+                    start_worker=False,
+                )
+                ctrl.set_zone_profiles(custom_profiles)
+                self.assertEqual(ctrl.zone_profiles, custom_profiles)
+                self.assertTrue(ctrl._run_apply_once(KasaControl.ZONE_MIDDLE))
+
+            self.assertEqual(heads_by_alias["Termostat u Kuby"].target_feature.value, 19.5)
+            self.assertEqual(heads_by_alias["Term.pracovna"].target_feature.value, 24)
+            # Ostatní hlavice zůstávají na výchozích hodnotách zóny middle
+            self.assertEqual(heads_by_alias["Termostat ložnice"].target_feature.value, 20)
+
+
 if __name__ == "__main__":
     unittest.main()

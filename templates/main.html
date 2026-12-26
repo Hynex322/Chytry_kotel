@@ -80,6 +80,7 @@
                 flex: 1 1 0;
                 min-width: 0;
                 max-width: 62px;
+                height: 100%;
                 display: flex;
                 flex-direction: column;
                 align-items: center;
@@ -89,15 +90,29 @@
                 line-height: 1.2;
                 transition-duration: 250ms;
             }
-            .column .in {
+            .col-bar-wrap {
                 flex: 1 1 auto;
+                width: 100%;
+                display: flex;
+                align-items: flex-end;
+                justify-content: center;
+                margin-bottom: 4px;
+                min-height: 0;
+            }
+            .column .in {
                 width: 100%;
                 max-width: 50px;
                 border-radius: 5px;
                 background-color: #0099CC;
-                margin: 0 0 4px 0;
                 transition-duration: 250ms;
                 min-height: 4px !important;
+            }
+            .col-label {
+                flex: 0 0 auto;
+                width: 100%;
+                text-align: center;
+                line-height: 1.2;
+                min-height: 1.2em;
             }
             .column .in:hover {
                 filter: brightness(1.12);
@@ -391,6 +406,72 @@
             .kasa-feedback.err {
                 color: #ff7b7b;
             }
+            .kasa-secondary-btn {
+                margin-top: 10px;
+                padding: 8px 16px;
+                border: 1px solid #222;
+                border-radius: 8px;
+                background-color: #3b3b3b;
+                color: white;
+                font-size: 14px;
+                font-weight: bold;
+                cursor: pointer;
+                width: 100%;
+            }
+            .kasa-secondary-btn:hover {
+                background-color: #505050;
+            }
+            .kasa-secondary-btn.active {
+                background-color: #007ea8;
+                border-color: #5cc8ed;
+            }
+            .kasa-profiles {
+                margin-top: 10px;
+                padding: 12px 10px;
+                background-color: #363636;
+                border: 1px solid #262626;
+                border-radius: 8px;
+                text-align: left;
+            }
+            .kasa-profiles.hidden {
+                display: none;
+            }
+            .kasa-profiles h3 {
+                margin: 0 0 4px 0;
+                font-size: 14px;
+                text-align: center;
+            }
+            .kasa-profiles-table {
+                width: 100%;
+                border-collapse: collapse;
+                margin-bottom: 10px;
+                table-layout: fixed;
+            }
+            .kasa-profiles-table th,
+            .kasa-profiles-table td {
+                padding: 4px 3px;
+                text-align: center;
+                font-size: 12px;
+                vertical-align: middle;
+            }
+            .kasa-profiles-table th:first-child,
+            .kasa-profiles-table td:first-child {
+                text-align: left;
+                width: 34%;
+                font-size: 12px;
+                word-break: break-word;
+            }
+            .kasa-profile-input {
+                width: 100%;
+                max-width: 68px;
+                padding: 5px 4px;
+                border-radius: 6px;
+                border: 1px solid #222;
+                font-size: 14px;
+                text-align: center;
+                background-color: #262626;
+                color: white;
+            }
             .servo-section {
                 margin-top: 0;
                 padding-top: 14px;
@@ -444,7 +525,7 @@
                 display: flex;
                 align-items: center;
                 gap: 12px;
-                max-width: 340px;
+                max-width: 380px;
                 margin: 10px auto 4px;
                 padding: 10px 14px;
                 background-color: #3a3a3a;
@@ -477,14 +558,19 @@
                 flex: 1 1 auto;
                 min-width: 0;
             }
+            .servo-visual-title {
+                font-size: 0.78rem;
+                color: #ccc;
+                line-height: 1.2;
+                margin-bottom: 2px;
+            }
             .servo-visual-text {
-                font-size: 0.95rem;
-                font-weight: 600;
+                font-size: 0.96rem;
+                font-weight: 700;
                 margin-bottom: 6px;
                 line-height: 1.3;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
+                white-space: normal;
+                overflow-wrap: break-word;
             }
             .servo-visual-text #servo-status-label {
                 color: var(--servo-color);
@@ -643,6 +729,9 @@
                 .column {
                     font-size: 10px;
                 }
+                .col-label {
+                    min-height: 2.4em;
+                }
                 .kasa-panel {
                     padding: 14px 12px;
                 }
@@ -708,11 +797,11 @@
                 {% set init_pct = servo_percent if servo_percent is not none else (0 if init_mode == 'prikladani' else none) %}
                 {% if init_mode == 'prikladani' %}
                     {% set init_state_cls = 'state-prikladani' %}
-                {% elif init_pct == 100 %}
+                {% elif init_pct is not none and init_pct >= 75 %}
                     {% set init_state_cls = 'state-open-100' %}
-                {% elif init_pct == 50 %}
+                {% elif init_pct is not none and init_pct >= 40 %}
                     {% set init_state_cls = 'state-open-50' %}
-                {% elif init_pct == 25 %}
+                {% elif init_pct is not none and init_pct >= 1 %}
                     {% set init_state_cls = 'state-open-25' %}
                 {% elif init_pct == 0 %}
                     {% set init_state_cls = 'state-closed' %}
@@ -721,7 +810,7 @@
                 {% endif %}
                 {% set init_width = init_pct if init_pct is not none else 0 %}
                 {% set init_tilt = (init_width / 100.0) * 65.0 %}
-                {% set init_airflow = 1.0 if init_pct == 100 else (0.7 if init_pct == 50 else (0.4 if init_pct == 25 else 0.0)) %}
+                {% set init_airflow = 0.0 if (init_pct is none or init_pct <= 0) else (1.0 if init_pct >= 100 else (0.7 if init_pct >= 50 else (0.2 + (init_pct / 25.0) * 0.25))) %}
                 <div id="servo-visual" class="servo-visual {{ init_state_cls }}">
                     <svg id="servo-door-svg" class="servo-door-svg" viewBox="0 0 56 48" aria-hidden="true">
                         <line x1="18" y1="2" x2="18" y2="8" stroke="#aaa" stroke-width="3" stroke-linecap="round"/>
@@ -736,7 +825,8 @@
                         <circle cx="18" cy="8" r="3" fill="#ddd"/>
                     </svg>
                     <div class="servo-visual-info">
-                        <div class="servo-visual-text">Větrací dvířka: <span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if init_mode == 'prikladani' %}{% elif init_mode == 'manual' %} (Ručně){% elif init_mode == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
+                        <div class="servo-visual-title">Větrací dvířka</div>
+                        <div class="servo-visual-text"><span id="servo-status-label">{{ servo_label|default('Čeká na čidlo') }}{% if init_mode == 'prikladani' %}{% elif init_mode == 'manual' %} (Ručně){% elif init_mode == 'off' %} (Vypnuto){% else %} (Auto){% endif %}</span></div>
                         <div class="servo-gauge-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ init_width }}">
                             <div id="servo-gauge-fill" class="servo-gauge-fill" style="width: {{ init_width }}%;"></div>
                         </div>
@@ -762,7 +852,7 @@
 
             <div class="kasa-panel hidden" id="kasa-panel">
                 <div class="settings-section kasa-section">
-                <h2>Ovládání hlavic Kasa</h2>
+                <h2>Ovládání hlavic</h2>
                 <div class="kasa-switch-row">
                     <span class="kasa-switch-label">Ovládání hlavic:</span>
                     <label class="kasa-switch" title="Zapnout / vypnout automatické ovládání hlavic Kasa">
@@ -857,11 +947,79 @@
                     </div>
                     {% endfor %}
                 </div>
+                <button type="button" id="kasa-profiles-toggle-btn" class="kasa-secondary-btn" onclick="toggleKasaProfilesPanel()">
+                    Profily teplot hlavic
+                </button>
+                <div class="kasa-profiles hidden" id="kasa-profiles-panel">
+                    <h3>Cílové teploty zón (°C)</h3>
+                    <p class="kasa-devices-note">Rozsah 5–30 °C. Ukládá se trvale na zařízení.</p>
+                    {% set profiles = kasa_zone_profiles|default({}) %}
+                    {% set lm_profile = profiles.get('low_middle', {}) %}
+                    {% set mid_profile = profiles.get('middle', {}) %}
+                    {% set hm_profile = profiles.get('high_middle', {}) %}
+                    <table class="kasa-profiles-table">
+                        <thead>
+                            <tr>
+                                <th>Hlavice</th>
+                                <th>LOW–LM</th>
+                                <th>LM–HM</th>
+                                <th>HM–HIGH</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for alias in kasa_toggleable_thermostats|default(['Termostat u Kuby', 'Termostat ložnice', 'Termostat koupelna patro', 'Term.pracovna', 'Hynkův pokoj']) %}
+                            {% set display_name = device_labels.get(alias, alias) %}
+                            <tr>
+                                <td>{{ display_name }}</td>
+                                <td>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="5"
+                                        max="30"
+                                        class="kasa-profile-input"
+                                        data-zone="low_middle"
+                                        data-alias="{{ alias }}"
+                                        oninput="markKasaProfilesDirty()"
+                                        value="{{ lm_profile.get(alias, 16.0) }}">
+                                </td>
+                                <td>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="5"
+                                        max="30"
+                                        class="kasa-profile-input"
+                                        data-zone="middle"
+                                        data-alias="{{ alias }}"
+                                        oninput="markKasaProfilesDirty()"
+                                        value="{{ mid_profile.get(alias, 20.0) }}">
+                                </td>
+                                <td>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="5"
+                                        max="30"
+                                        class="kasa-profile-input"
+                                        data-zone="high_middle"
+                                        data-alias="{{ alias }}"
+                                        oninput="markKasaProfilesDirty()"
+                                        value="{{ hm_profile.get(alias, 22.0) }}">
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    <button type="button" id="kasa-profiles-save-btn" class="kasa-save-btn" onclick="saveKasaProfiles()">
+                        Uložit profily
+                    </button>
+                </div>
                 <div id="kasa-feedback" class="kasa-feedback"></div>
                 </div>
 
                 <div class="settings-section servo-section" id="servo-section">
-                    <h2>Větrací dvířka (MG996R)</h2>
+                    <h2>Větrací dvířka</h2>
                     <div class="kasa-switch-row">
                         <span class="kasa-switch-label">Automatika dvířek:</span>
                         <label class="kasa-switch" title="Zapnout / vypnout automatické řízení větracích dvířek">
@@ -1018,15 +1176,45 @@
             return KASA_THRESHOLD_INPUT_IDS.indexOf(active.id) !== -1;
         }
 
+        var kasaProfilesDirty = false;
+
+        function markKasaProfilesDirty()
+        {
+            kasaProfilesDirty = true;
+        }
+
+        function isAnyKasaProfileInputFocused()
+        {
+            var active = document.activeElement;
+            return !!(active && active.classList && active.classList.contains("kasa-profile-input"));
+        }
+
+        function toggleKasaProfilesPanel()
+        {
+            var panel = document.getElementById("kasa-profiles-panel");
+            var btn = document.getElementById("kasa-profiles-toggle-btn");
+            if (!panel) { return; }
+            panel.classList.toggle("hidden");
+            var isOpen = !panel.classList.contains("hidden");
+            if (btn) {
+                btn.classList.toggle("active", isOpen);
+            }
+            if (isOpen) {
+                kasaProfilesDirty = false;
+                refreshKasaState(false, true);
+            }
+        }
+
         function toggleKasaPanel()
         {
             var panel = document.getElementById("kasa-panel");
             if (!panel) { return; }
             panel.classList.toggle("hidden");
             kasaThresholdsDirty = false;
+            kasaProfilesDirty = false;
             servoThresholdsDirty = false;
             if (!panel.classList.contains("hidden")) {
-                refreshKasaState(true);
+                refreshKasaState(true, true);
                 refreshServoState(true);
             }
         }
@@ -1068,7 +1256,7 @@
             }
         }
 
-        function applyKasaStateToUI(data, forceInputs)
+        function applyKasaStateToUI(data, forceInputs, forceProfiles)
         {
             if (!data) { return; }
             if (Object.prototype.hasOwnProperty.call(data, "hub_connected")) {
@@ -1118,13 +1306,32 @@
                     }
                 }
             }
+            if (data.zone_profiles && typeof data.zone_profiles === "object") {
+                var profilesPanel = document.getElementById("kasa-profiles-panel");
+                var profilesOpen = profilesPanel && !profilesPanel.classList.contains("hidden");
+                var allowProfilesOverwrite = !!forceProfiles || (!profilesOpen && !kasaProfilesDirty && !isAnyKasaProfileInputFocused());
+                if (allowProfilesOverwrite) {
+                    var profileInputs = document.querySelectorAll(".kasa-profile-input");
+                    for (var k = 0; k < profileInputs.length; k++) {
+                        var inp = profileInputs[k];
+                        var z = inp.getAttribute("data-zone");
+                        var a = inp.getAttribute("data-alias");
+                        if (z && a && data.zone_profiles[z] && typeof data.zone_profiles[z][a] === "number") {
+                            inp.value = data.zone_profiles[z][a];
+                        }
+                    }
+                    if (forceProfiles) {
+                        kasaProfilesDirty = false;
+                    }
+                }
+            }
         }
 
-        function refreshKasaState(forceInputs)
+        function refreshKasaState(forceInputs, forceProfiles)
         {
             fetch("/api/kasa", { cache: "no-store" })
                 .then(function(resp) { return resp.ok ? resp.json() : null; })
-                .then(function(data) { applyKasaStateToUI(data, !!forceInputs); })
+                .then(function(data) { applyKasaStateToUI(data, !!forceInputs, !!forceProfiles); })
                 .catch(function() {});
         }
 
@@ -1242,6 +1449,53 @@
                 });
         }
 
+        function saveKasaProfiles()
+        {
+            var inputs = document.querySelectorAll(".kasa-profile-input");
+            var profiles = {
+                low_middle: {},
+                middle: {},
+                high_middle: {}
+            };
+
+            for (var i = 0; i < inputs.length; i++) {
+                var inp = inputs[i];
+                var zone = inp.getAttribute("data-zone");
+                var alias = inp.getAttribute("data-alias");
+                var val = parseFloat(String(inp.value).replace(",", "."));
+                if (!zone || !alias || isNaN(val) || val < 5 || val > 30) {
+                    setKasaFeedback("Teploty profilů musí být čísla v rozsahu 5 až 30 °C.", true);
+                    return;
+                }
+                if (!profiles[zone]) {
+                    profiles[zone] = {};
+                }
+                profiles[zone][alias] = val;
+            }
+
+            fetch("/api/kasa/profiles", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ zone_profiles: profiles })
+            })
+                .then(function(resp) {
+                    return resp.json().then(function(body) {
+                        return { ok: resp.ok, body: body };
+                    });
+                })
+                .then(function(res) {
+                    if (!res.ok) {
+                        setKasaFeedback((res.body && res.body.error) || "Chyba uložení profilů.", true);
+                        return;
+                    }
+                    applyKasaStateToUI(res.body, false, true);
+                    setKasaFeedback("Profily teplot hlavic byly uloženy.", false);
+                })
+                .catch(function() {
+                    setKasaFeedback("Nepodařilo se uložit profily teplot hlavic.", true);
+                });
+        }
+
         var servoThresholdsDirty = false;
         var SERVO_THRESHOLD_INPUT_IDS = [
             "servo-temp-50-input",
@@ -1286,11 +1540,11 @@
             var stateClass = "state-unknown";
             if (data.mode === "prikladani") {
                 stateClass = "state-prikladani";
-            } else if (pct === 100) {
+            } else if (pct !== null && pct >= 75) {
                 stateClass = "state-open-100";
-            } else if (pct === 50) {
+            } else if (pct !== null && pct >= 40) {
                 stateClass = "state-open-50";
-            } else if (pct === 25) {
+            } else if (pct !== null && pct >= 1) {
                 stateClass = "state-open-25";
             } else if (pct === 0) {
                 stateClass = "state-closed";
@@ -1315,14 +1569,14 @@
             var airflow = document.getElementById("servo-airflow");
             if (airflow) {
                 var opacity = 0;
-                if (pct === 100) {
+                if (pct !== null && pct >= 100) {
                     opacity = 1;
-                } else if (pct === 50) {
+                } else if (pct !== null && pct >= 50) {
                     opacity = 0.7;
-                } else if (pct === 25) {
-                    opacity = 0.4;
+                } else if (pct !== null && pct >= 1) {
+                    opacity = 0.2 + (Math.min(pct, 25) / 25) * 0.25;
                 }
-                airflow.setAttribute("opacity", String(opacity));
+                airflow.setAttribute("opacity", opacity.toFixed(2));
             }
 
             var ticks = visual.querySelectorAll(".servo-gauge-tick[data-tick]");
@@ -1625,6 +1879,22 @@
             return mixed || DEFAULT_BAR_COLOR;
         }
 
+        function createGraphColumn(tempValue)
+        {
+            var numTemp = Number(tempValue);
+            var pct = numTemp.clamp(0, 100);
+            var color = getTemperatureColor(pct);
+            var label = numTemp.toFixed(1) + " °C";
+            return createElementFromHTML(
+                "<div class='column'>" +
+                    "<div class='col-bar-wrap'>" +
+                        "<div class='in' style='height: " + pct + "%; background-color: " + color + "'></div>" +
+                    "</div>" +
+                    "<div class='col-label'>" + label + "</div>" +
+                "</div>"
+            );
+        }
+
         function update_temperature(temperature)
         {
             update_element('temp-label', temperature);
@@ -1635,10 +1905,7 @@
 
             if(prvni_spusteni){                
                 for (var i = 0; i < historie.length; i++) {
-                    var percentage_list = (historie[i]).clamp(0, 100);
-                    var color_list = getTemperatureColor(percentage_list);
-
-                    var el = createElementFromHTML("<div class='column' style='height: "+percentage_list+"%'><div class='in' style='background-color:" + color_list+"'></div>"+historie[i]+" °C</div>");
+                    var el = createGraphColumn(historie[i]);
                     document.getElementById("graph").appendChild(el);
                     iterated += 1;
                     graph_columns += 1;
@@ -1647,7 +1914,7 @@
             }
             if (iterated % 24 == 0 || iterated < 10) // interval načítání novych sloupcu 10 vterin * (%24)/60 = 4 minuty
             {
-                var el = createElementFromHTML("<div class='column' style='height: "+percentage+"%'><div class='in' style='background-color:" + color+"'></div>"+temperature+" °C</div>");
+                var el = createGraphColumn(temperature);
                 document.getElementById("graph").appendChild(el);
                 graph_columns += 1;
                 if (graph_columns > 10) {
