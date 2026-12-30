@@ -500,5 +500,546 @@ class TestKasaZoneProfiles(unittest.TestCase):
             self.assertEqual(heads_by_alias["Termostat ložnice"].target_feature.value, 20)
 
 
+class TestKasaOverheatRestore(unittest.TestCase):
+    def _make_config(self, tmpdir):
+        cfg_path = os.path.join(tmpdir, "kasa_config.json")
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "hub_host": "192.168.1.50",
+                    "username": "user@example.com",
+                    "password": "secret",
+                },
+                fh,
+            )
+        config = {
+            "hub_host": "192.168.1.50",
+            "username": "user@example.com",
+            "password": "secret",
+            "devices": [],
+            "timeout": 8,
+        }
+        return cfg_path, config
+
+    def test_disabled_head_manual_temp_saved_restored_and_skipped_afterwards(self):
+        heads = make_five_real_heads()
+        by_alias = {h.alias: h for h in heads}
+        kuba = by_alias["Termostat u Kuby"]
+        kuba.target_feature.value = 19.5
+        kuba.sys_info["target_temp"] = 19.5
+        kuba.sys_info["frost_protection_on"] = False
+        kuba.state_feature.value = True
+
+        hub = FakeKH100Hub("192.168.1.50", heads)
+        fake_kasa = make_fake_kasa_module(lambda host, creds: hub)
+        switches = KasaControl.get_default_device_switches()
+        switches["Termostat u Kuby"] = False
+        backup = {}
+        config = {
+            "hub_host": "192.168.1.50",
+            "username": "user@example.com",
+            "password": "secret",
+            "devices": [],
+            "timeout": 8,
+        }
+
+        with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+            # Přehřátí -> vypnutá hlavice se nastaví na 30 °C a uloží původních 19.5 °C
+            res_over = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_over["all_ok"])
+            self.assertEqual(kuba.target_feature.value, 30.0)
+            self.assertIn("termostat u kuby", backup)
+            self.assertEqual(
+                backup["termostat u kuby"],
+                {
+                    "alias": "Termostat u Kuby",
+                    "frost_protection_on": False,
+                    "target_temperature": 19.5,
+                },
+            )
+
+            # Ochlazení do bezpečné zóny -> hlavice se vrátí na 19.5 °C a záloha se smaže
+            res_cool = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_HIGH_MIDDLE,
+                    device_switches=switches,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_cool["all_ok"])
+            self.assertEqual(kuba.target_feature.value, 19.5)
+            self.assertFalse(kuba.sys_info["frost_protection_on"])
+            self.assertEqual(backup, {})
+            # Aktivní hlavice dostaly profil HIGH_MIDDLE
+            self.assertEqual(by_alias["Termostat ložnice"].target_feature.value, 21)
+
+            # Další změna bezpečné zóny -> vypnutá hlavice se znovu přeskočí a zůstane na 19.5 °C
+            calls_before = list(kuba.target_feature.set_calls)
+            res_next = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_LOW_MIDDLE,
+                    device_switches=switches,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_next["all_ok"])
+            self.assertEqual(kuba.target_feature.value, 19.5)
+            self.assertEqual(kuba.target_feature.set_calls, calls_before)
+            self.assertEqual(by_alias["Termostat ložnice"].target_feature.value, 16)
+
+    def test_disabled_head_off_saved_and_restored_to_off(self):
+        heads = make_five_real_heads()
+        by_alias = {h.alias: h for h in heads}
+        pracovna = by_alias["Term.pracovna"]
+        pracovna.target_feature.value = 21.0
+        pracovna.sys_info["target_temp"] = 21.0
+        pracovna.sys_info["frost_protection_on"] = True
+        pracovna.state_feature.value = False
+
+        hub = FakeKH100Hub("192.168.1.50", heads)
+        fake_kasa = make_fake_kasa_module(lambda host, creds: hub)
+        switches = KasaControl.get_default_device_switches()
+        switches["Term.pracovna"] = False
+        backup = {}
+        config = {
+            "hub_host": "192.168.1.50",
+            "username": "user@example.com",
+            "password": "secret",
+            "devices": [],
+            "timeout": 8,
+        }
+
+        with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+            # Přehřátí -> vypnutá hlavice se otevře na 30 °C, uloží se frost_protection_on=True
+            res_over = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_over["all_ok"])
+            self.assertEqual(pracovna.target_feature.value, 30.0)
+            self.assertFalse(pracovna.sys_info["frost_protection_on"])
+            self.assertTrue(backup["term.pracovna"]["frost_protection_on"])
+
+            # Ochlazení -> hlavice se znovu vypne a záloha se vymaže
+            res_cool = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_MIDDLE,
+                    device_switches=switches,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_cool["all_ok"])
+            self.assertTrue(pracovna.sys_info["frost_protection_on"])
+            self.assertFalse(pracovna.state_feature.value)
+            self.assertNotIn("term.pracovna", backup)
+            self.assertEqual(by_alias["Termostat ložnice"].target_feature.value, 20)
+
+    def test_overheat_retry_does_not_overwrite_saved_original_temp(self):
+        heads = make_five_real_heads()
+        by_alias = {h.alias: h for h in heads}
+        kuba = by_alias["Termostat u Kuby"]
+        kuba.target_feature.value = 19.5
+        kuba.sys_info["target_temp"] = 19.5
+        kuba.sys_info["frost_protection_on"] = False
+        kuba.state_feature.value = True
+
+        # Jiná hlavice je na prvním pokusu offline -> vyvolá opakovaný běh ZONE_OVERHEAT
+        by_alias["Hynkův pokoj"].is_available = False
+        by_alias["Hynkův pokoj"].sys_info["status"] = "offline"
+
+        hub = FakeKH100Hub("192.168.1.50", heads)
+        fake_kasa = make_fake_kasa_module(lambda host, creds: hub)
+        switches = KasaControl.get_default_device_switches()
+        switches["Termostat u Kuby"] = False
+        backup = {}
+        config = {
+            "hub_host": "192.168.1.50",
+            "username": "user@example.com",
+            "password": "secret",
+            "devices": [],
+            "timeout": 8,
+        }
+
+        with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+            res1 = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertFalse(res1["all_ok"])
+            self.assertEqual(kuba.target_feature.value, 30.0)
+            self.assertEqual(backup["termostat u kuby"]["target_temperature"], 19.5)
+
+            # Druhý pokus v zóně OVERHEAT nesmí přepsat 19.5 °C na 30.0 °C
+            by_alias["Hynkův pokoj"].is_available = True
+            by_alias["Hynkův pokoj"].sys_info["status"] = "online"
+            res2 = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res2["all_ok"])
+            self.assertEqual(backup["termostat u kuby"]["target_temperature"], 19.5)
+
+            # Ochlazení obnoví původních 19.5 °C
+            res_cool = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_MIDDLE,
+                    device_switches=switches,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_cool["all_ok"])
+            self.assertEqual(kuba.target_feature.value, 19.5)
+            self.assertEqual(backup, {})
+
+    def test_offline_disabled_head_not_backed_up_during_overheat_or_failed_set(self):
+        heads = make_five_real_heads()
+        by_alias = {h.alias: h for h in heads}
+        kuba = by_alias["Termostat u Kuby"]
+        kuba.target_feature.value = 18.5
+        kuba.sys_info["target_temp"] = 18.5
+        kuba.is_available = False
+        kuba.sys_info["status"] = "offline"
+
+        hub = FakeKH100Hub("192.168.1.50", heads)
+        fake_kasa = make_fake_kasa_module(lambda host, creds: hub)
+        switches = KasaControl.get_default_device_switches()
+        switches["Termostat u Kuby"] = False
+        backup = {}
+        config = {
+            "hub_host": "192.168.1.50",
+            "username": "user@example.com",
+            "password": "secret",
+            "devices": [],
+            "timeout": 8,
+        }
+
+        with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+            # Offline během přehřátí -> nesmí se uložit falešná záloha
+            res_off = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertFalse(res_off["all_ok"])
+            self.assertNotIn("termostat u kuby", backup)
+
+            # Online, ale zápis selže výjimkou -> nesmí se uložit záloha
+            kuba.is_available = True
+            kuba.sys_info["status"] = "online"
+            kuba.target_feature.fail_exc = RuntimeError("timeout")
+            res_err = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertFalse(res_err["all_ok"])
+            self.assertNotIn("termostat u kuby", backup)
+
+            # Nyní zápis proběhne -> uloží se skutečných 18.5 °C
+            kuba.target_feature.fail_exc = None
+            res_ok = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_ok["all_ok"])
+            self.assertEqual(backup["termostat u kuby"]["target_temperature"], 18.5)
+
+    def test_disabled_head_offline_during_cooldown_preserves_backup_and_retries(self):
+        heads = make_five_real_heads()
+        by_alias = {h.alias: h for h in heads}
+        kuba = by_alias["Termostat u Kuby"]
+        kuba.target_feature.value = 19.5
+        kuba.sys_info["target_temp"] = 19.5
+
+        hub = FakeKH100Hub("192.168.1.50", heads)
+        fake_kasa = make_fake_kasa_module(lambda host, creds: hub)
+        switches = KasaControl.get_default_device_switches()
+        switches["Termostat u Kuby"] = False
+        backup = {}
+        config = {
+            "hub_host": "192.168.1.50",
+            "username": "user@example.com",
+            "password": "secret",
+            "devices": [],
+            "timeout": 8,
+        }
+
+        with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+            res_over = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_OVERHEAT,
+                    device_switches=switches,
+                    overheat_temp=30.0,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_over["all_ok"])
+            self.assertIn("termostat u kuby", backup)
+
+            # Během ochlazení hlavice vypadne offline -> all_ok=False a záloha zůstává
+            kuba.is_available = False
+            kuba.sys_info["status"] = "offline"
+            res_cool_fail = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_HIGH_MIDDLE,
+                    device_switches=switches,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertFalse(res_cool_fail["all_ok"])
+            self.assertIn("termostat u kuby", backup)
+            self.assertEqual(backup["termostat u kuby"]["target_temperature"], 19.5)
+
+            # Po návratu online se obnoví původních 19.5 °C a záloha se vymaže
+            kuba.is_available = True
+            kuba.sys_info["status"] = "online"
+            res_cool_ok = asyncio.run(
+                KasaControl.apply_zone_profile(
+                    config,
+                    KasaControl.ZONE_HIGH_MIDDLE,
+                    device_switches=switches,
+                    overheat_backup=backup,
+                )
+            )
+            self.assertTrue(res_cool_ok["all_ok"])
+            self.assertEqual(kuba.target_feature.value, 19.5)
+            self.assertEqual(backup, {})
+
+    def test_reenabling_disabled_head_before_cooldown_clears_backup_and_applies_profile(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path, _ = self._make_config(tmpdir)
+            heads = make_five_real_heads()
+            by_alias = {h.alias: h for h in heads}
+            kuba = by_alias["Termostat u Kuby"]
+            kuba.target_feature.value = 19.5
+            kuba.sys_info["target_temp"] = 19.5
+
+            fake_kasa = make_fake_kasa_module(lambda host, creds: FakeKH100Hub(host, heads))
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                switches = KasaControl.get_default_device_switches()
+                switches["Termostat u Kuby"] = False
+                ctrl = KasaControl.KasaThermostatController(
+                    config_path=cfg_path,
+                    device_switches=switches,
+                    start_worker=False,
+                )
+                self.assertTrue(ctrl._run_apply_once(KasaControl.ZONE_OVERHEAT))
+                self.assertEqual(kuba.target_feature.value, 30.0)
+                self.assertIn("termostat u kuby", ctrl.overheat_backup)
+
+                # Změna prahů ani vypnutí/zapnutí nesmí zálohu smazat
+                ctrl.set_thresholds(48.0, 58.0, 68.0, 78.0)
+                ctrl.set_enabled(False)
+                ctrl.set_enabled(True)
+                self.assertIn("termostat u kuby", ctrl.overheat_backup)
+
+                # Kopie z vlastnosti overheat_backup nesmí ovlivnit interní stav
+                snapshot = ctrl.overheat_backup
+                snapshot.clear()
+                self.assertIn("termostat u kuby", ctrl.overheat_backup)
+
+                # Znovu-zapnutí hlavice před ochlazením vymaže zálohu
+                all_on = KasaControl.get_default_device_switches()
+                ctrl.set_device_switches(all_on)
+                self.assertNotIn("termostat u kuby", ctrl.overheat_backup)
+
+                # Po ochlazení dostane hlavice běžný profil zóny MIDDLE (16 °C), ne starých 19.5 °C
+                self.assertTrue(ctrl._run_apply_once(KasaControl.ZONE_MIDDLE))
+                self.assertEqual(kuba.target_feature.value, 16)
+                self.assertEqual(ctrl.overheat_backup, {})
+
+    def test_controller_end_to_end_overheat_backup_and_cooldown_restore(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path, _ = self._make_config(tmpdir)
+            heads = make_five_real_heads()
+            by_alias = {h.alias: h for h in heads}
+
+            kuba = by_alias["Termostat u Kuby"]
+            kuba.target_feature.value = 19.5
+            kuba.sys_info["target_temp"] = 19.5
+            kuba.sys_info["frost_protection_on"] = False
+            kuba.state_feature.value = True
+
+            pracovna = by_alias["Term.pracovna"]
+            pracovna.target_feature.value = 21.0
+            pracovna.sys_info["target_temp"] = 21.0
+            pracovna.sys_info["frost_protection_on"] = True
+            pracovna.state_feature.value = False
+
+            switches = KasaControl.get_default_device_switches()
+            switches["Termostat u Kuby"] = False
+            switches["Term.pracovna"] = False
+
+            fake_kasa = make_fake_kasa_module(lambda host, creds: FakeKH100Hub(host, heads))
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                ctrl = KasaControl.KasaThermostatController(
+                    config_path=cfg_path,
+                    low_temp_threshold=50.0,
+                    low_middle_temp_threshold=60.0,
+                    high_middle_temp_threshold=70.0,
+                    high_temp_threshold=80.0,
+                    hysteresis=0.5,
+                    device_switches=switches,
+                    retry_interval=0.2,
+                    start_worker=True,
+                )
+                try:
+                    # 1) Překročení HIGH -> zóna OVERHEAT, obě vypnuté hlavice na 30 °C a uložené v záloze
+                    self.assertEqual(ctrl.update_for_temperature(82.0), KasaControl.ZONE_OVERHEAT)
+                    deadline = time.time() + 3.0
+                    while ctrl.applied_zone != KasaControl.ZONE_OVERHEAT and time.time() < deadline:
+                        time.sleep(0.05)
+                    self.assertEqual(ctrl.applied_zone, KasaControl.ZONE_OVERHEAT)
+                    self.assertEqual(kuba.target_feature.value, 30.0)
+                    self.assertEqual(pracovna.target_feature.value, 30.0)
+                    self.assertEqual(
+                        set(ctrl.overheat_backup.keys()),
+                        {"termostat u kuby", "term.pracovna"},
+                    )
+                    self.assertEqual(ctrl.overheat_backup["termostat u kuby"]["target_temperature"], 19.5)
+                    self.assertFalse(ctrl.overheat_backup["termostat u kuby"]["frost_protection_on"])
+                    self.assertTrue(ctrl.overheat_backup["term.pracovna"]["frost_protection_on"])
+
+                    # 2) Pokles jen na 79.7 °C (v pásmu hystereze) -> stále OVERHEAT
+                    self.assertEqual(ctrl.update_for_temperature(79.7), KasaControl.ZONE_OVERHEAT)
+                    self.assertEqual(
+                        set(ctrl.overheat_backup.keys()),
+                        {"termostat u kuby", "term.pracovna"},
+                    )
+
+                    # 3) Pokles pod HIGH - hysteresis (79.4 °C) -> HIGH_MIDDLE, obnova stavu a smazání zálohy
+                    self.assertEqual(ctrl.update_for_temperature(79.4), KasaControl.ZONE_HIGH_MIDDLE)
+                    deadline = time.time() + 3.0
+                    while ctrl.applied_zone != KasaControl.ZONE_HIGH_MIDDLE and time.time() < deadline:
+                        time.sleep(0.05)
+                    self.assertEqual(ctrl.applied_zone, KasaControl.ZONE_HIGH_MIDDLE)
+                    self.assertEqual(kuba.target_feature.value, 19.5)
+                    self.assertFalse(kuba.sys_info["frost_protection_on"])
+                    self.assertTrue(pracovna.sys_info["frost_protection_on"])
+                    self.assertEqual(by_alias["Termostat ložnice"].target_feature.value, 21)
+                    self.assertEqual(ctrl.overheat_backup, {})
+                finally:
+                    ctrl.stop()
+
+
+class FakeThermometer:
+    def __init__(self, alias, device_id, current_temp=22.4, humidity=48.0, model="T310", online=True):
+        self.alias = alias
+        self.device_id = device_id
+        self.model = model
+        self.is_available = online
+        self.sys_info = {
+            "status": "online" if online else "offline",
+            "current_temp": current_temp,
+            "current_humidity": humidity,
+        }
+        self.features = {
+            "temperature": FakeFeature(current_temp, minimum_value=-20, maximum_value=60),
+            "humidity": FakeFeature(humidity, minimum_value=0, maximum_value=100),
+        }
+        self.modules = {}
+
+
+class TestKasaDevicesOverview(unittest.TestCase):
+    def test_hub_devices_overview_collects_heads_and_thermometer(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, "kasa_config.json")
+            with open(cfg_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "hub_host": "192.168.1.50",
+                        "username": "user@example.com",
+                        "password": "secret",
+                        "devices": [
+                            "Termostat ložnice",
+                            "Termostat u Kuby",
+                        ],
+                    },
+                    fh,
+                )
+
+            head_loz = FakeKE100("Termostat ložnice", "ID_LOZ", target_temp=20.0, current_temp=19.4, frost_protection_on=False)
+            head_kuba = FakeKE100("Termostat u Kuby", "ID_KUBA", target_temp=18.0, current_temp=17.8, frost_protection_on=True)
+            head_other = FakeKE100("Jiná hlavice", "ID_OTHER", target_temp=21.0, current_temp=21.0)
+            sensor_t310 = FakeThermometer("Teploměr chodba", "ID_T310", current_temp=22.4, humidity=48.0)
+
+            hub = FakeKH100Hub("192.168.1.50", [sensor_t310, head_loz, head_other, head_kuba])
+            fake_kasa = make_fake_kasa_module(lambda host, creds: hub)
+
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                config, _ = KasaControl.load_kasa_config(config_path=cfg_path)
+                overview = KasaControl._collect_hub_devices_overview(hub, config["devices"])
+                self.assertEqual(
+                    [item["alias"] for item in overview],
+                    ["Termostat u Kuby", "Termostat ložnice", "Teploměr chodba"],
+                )
+                self.assertEqual(overview[0]["kind"], "thermostat")
+                self.assertEqual(overview[0]["current_temperature"], 17.8)
+                self.assertEqual(overview[0]["target_temperature"], 18.0)
+                self.assertTrue(overview[0]["frost_protection_on"])
+                self.assertEqual(overview[1]["current_temperature"], 19.4)
+                self.assertEqual(overview[1]["target_temperature"], 20.0)
+                self.assertFalse(overview[1]["frost_protection_on"])
+                self.assertEqual(overview[2]["kind"], "thermometer")
+                self.assertEqual(overview[2]["current_temperature"], 22.4)
+                self.assertIsNone(overview[2]["target_temperature"])
+                self.assertEqual(overview[2]["humidity"], 48.0)
+
+                # check_hub_connection i apply_zone_profile vracejí devices_overview a řadič ho uloží
+                chk = asyncio.run(KasaControl.check_hub_connection(config))
+                self.assertEqual(len(chk["devices_overview"]), 3)
+
+                ctrl = KasaControl.KasaThermostatController(config_path=cfg_path, start_worker=False)
+                self.assertTrue(ctrl._check_hub_connection_once())
+                items, updated_at = ctrl.get_devices_overview()
+                self.assertEqual(len(items), 3)
+                self.assertIsNotNone(updated_at)
+
+                res = asyncio.run(KasaControl.apply_zone_profile(config, KasaControl.ZONE_MIDDLE))
+                self.assertEqual(len(res["devices_overview"]), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

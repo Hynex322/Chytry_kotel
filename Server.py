@@ -72,6 +72,8 @@ def _ensure_kasa_state():
             "zone_profiles": {z: dict(p) for z, p in settings["zone_profiles"].items()},
             "hub_connected": None,
             "hub_error": None,
+            "devices_overview": [],
+            "devices_updated_at": None,
         }
     return server_kasa_state
 
@@ -94,6 +96,8 @@ def _kasa_state_payload():
         "zone_profiles": normalize_zone_profiles(state.get("zone_profiles")),
         "hub_connected": None if raw_connected is None else bool(raw_connected),
         "hub_error": str(raw_error) if raw_error else None,
+        "devices_overview": list(state.get("devices_overview") or []),
+        "devices_updated_at": state.get("devices_updated_at", None),
     }
 
 
@@ -190,6 +194,7 @@ def index():
         kasa_toggleable_thermostats=list(TOGGLEABLE_THERMOSTATS),
         kasa_hub_connected=kasa_payload["hub_connected"],
         kasa_hub_error=kasa_payload["hub_error"],
+        kasa_devices_overview=kasa_payload["devices_overview"],
         servo_enabled=servo_payload["enabled"],
         servo_mode=servo_payload["mode"],
         servo_prikladani_active=servo_payload["prikladani_active"],

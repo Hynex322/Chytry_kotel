@@ -150,6 +150,10 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             for label in ("Kubův pokoj", "Ložnice", "Koupelna patro", "Pracovna", "Hynkův pokoj"):
                                 self.assertIn(f">{label}<", html)
                             self.assertNotIn("Aktuálně nastaveno", html)
+                            self.assertIn(
+                                "Vypnuté hlavice se neovládají, dokud teplota nepřesáhne HIGH (po ochlazení se vrátí jejich původní nastavení).",
+                                html,
+                            )
 
                             resp_api = client.get("/api/kasa")
                             self.assertEqual(resp_api.status_code, 200)
@@ -171,6 +175,8 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                                     "zone_profiles": KasaControl.get_default_zone_profiles(),
                                     "hub_connected": False,
                                     "hub_error": mock.ANY,
+                                    "devices_overview": [],
+                                    "devices_updated_at": None,
                                 },
                             )
 
@@ -359,6 +365,89 @@ class TestKasaSettingsAndWebUI(unittest.TestCase):
                             html_unknown = client.get("/").get_data(as_text=True)
                             self.assertIn('class="kasa-hub-indicator is-unknown"', html_unknown)
                             self.assertNotIn('class="kasa-hub-indicator is-disconnected"', html_unknown)
+                        finally:
+                            Server.server_kasa_state = None
+                            Server.server_kasa_settings_path = None
+                            Main.cleanup_system()
+
+    def test_devices_overview_api_and_html_table(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = os.path.join(tmpdir, "kasa_settings.json")
+            fake_gpio = mock.MagicMock()
+
+            with mock.patch.object(Main, "GPIO", fake_gpio):
+                with mock.patch.object(Main, "KASA_CONFIG_PATH", "/nonexistent/kasa.json"):
+                    with mock.patch.object(Main, "KASA_SETTINGS_PATH", settings_path):
+                        Main._stop_event.clear()
+                        Main.init_shared_state()
+                        try:
+                            fake_sensor = mock.MagicMock()
+                            fake_sensor.get_temperature.return_value = 61.5
+                            Server.sensor = fake_sensor
+                            Server.server_history = Main.history
+                            Server.server_maxTemp = Main.maxTemp
+                            Server.server_averageTemp = Main.averageTemp
+                            Server.server_temp_warn = Main.temp_warn
+                            Server.server_kasa_state = Main.kasa_state
+                            Server.server_kasa_settings_path = settings_path
+
+                            overview = [
+                                {
+                                    "alias": "Termostat ložnice",
+                                    "device_id": "ID_LOZ",
+                                    "kind": "thermostat",
+                                    "model": "KE100",
+                                    "online": True,
+                                    "current_temperature": 19.6,
+                                    "target_temperature": 20.5,
+                                    "frost_protection_on": False,
+                                    "humidity": None,
+                                },
+                                {
+                                    "alias": "Termostat u Kuby",
+                                    "device_id": "ID_KUBA",
+                                    "kind": "thermostat",
+                                    "model": "KE100",
+                                    "online": True,
+                                    "current_temperature": 17.2,
+                                    "target_temperature": 16.0,
+                                    "frost_protection_on": True,
+                                    "humidity": None,
+                                },
+                                {
+                                    "alias": "Teploměr chodba",
+                                    "device_id": "ID_T310",
+                                    "kind": "thermometer",
+                                    "model": "T310",
+                                    "online": True,
+                                    "current_temperature": 21.8,
+                                    "target_temperature": None,
+                                    "frost_protection_on": False,
+                                    "humidity": 46.0,
+                                },
+                            ]
+                            Main.kasa_state["devices_overview"] = overview
+
+                            client = Server.app.test_client()
+                            api_data = client.get("/api/kasa").get_json()
+                            self.assertEqual(len(api_data["devices_overview"]), 3)
+                            self.assertEqual(api_data["devices_overview"][0]["current_temperature"], 19.6)
+                            self.assertEqual(api_data["devices_overview"][0]["target_temperature"], 20.5)
+
+                            html = client.get("/").get_data(as_text=True)
+                            self.assertIn('id="devices-overview-table"', html)
+                            self.assertIn('id="thermometers-overview-table"', html)
+                            self.assertIn("<h3>Hlavice</h3>", html)
+                            self.assertIn("<h3>Teploměry</h3>", html)
+                            self.assertIn("Přehled teplot hlavic a teploměrů", html)
+                            self.assertIn("Ložnice", html)
+                            self.assertIn("19.6 °C", html)
+                            self.assertIn("20.5 °C", html)
+                            self.assertIn("Kubův pokoj", html)
+                            self.assertIn("Vypnuto", html)
+                            self.assertIn("Teploměr chodba", html)
+                            self.assertIn("21.8 °C", html)
+                            self.assertIn("46 %", html)
                         finally:
                             Server.server_kasa_state = None
                             Server.server_kasa_settings_path = None

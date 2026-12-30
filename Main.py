@@ -223,6 +223,8 @@ def init_shared_state():
         "zone_profiles": {z: dict(p) for z, p in saved_settings["zone_profiles"].items()},
         "hub_connected": hub_status["hub_connected"],
         "hub_error": hub_status["hub_error"],
+        "devices_overview": [],
+        "devices_updated_at": None,
     })
     servo_state = manager.dict({**servo_controller.get_status(), "shutdown_requested": False})
 
@@ -232,7 +234,7 @@ def init_shared_state():
 
 
 def _publish_kasa_status():
-    """Zapíše aktuální stav připojení ke Kasa hubu do sdíleného Manager.dict."""
+    """Zapíše aktuální stav připojení ke Kasa hubu a přehled teplot do sdíleného Manager.dict."""
     if kasa_controller is None or kasa_state is None:
         return
     try:
@@ -243,6 +245,14 @@ def _publish_kasa_status():
         ):
             kasa_state["hub_connected"] = status["hub_connected"]
             kasa_state["hub_error"] = status["hub_error"]
+
+        kasa_devices, updated_at = kasa_controller.get_devices_overview()
+        if (
+            kasa_state.get("devices_overview") != kasa_devices
+            or kasa_state.get("devices_updated_at") != updated_at
+        ):
+            kasa_state["devices_overview"] = kasa_devices
+            kasa_state["devices_updated_at"] = updated_at
     except Exception:
         pass
 
@@ -719,6 +729,7 @@ def main():
         schedule.run_pending()  # Zkontroluje, zda je čas na spuštění úlohy
 
         sync_kasa_state()
+        _publish_kasa_status()
         sync_servo_state()
         if temperature is not None:
             if kasa_controller is not None:

@@ -14,10 +14,13 @@ Teplotní zóny (4 prahové hodnoty: LOW < LOW_MIDDLE < HIGH_MIDDLE < HIGH):
     4. HIGH_MIDDLE_TEMP_THRESHOLD <= teplota <= HIGH_TEMP_THRESHOLD:
        profil vyššího topení (20 / 21 / 21 / 24 / 24 °C)
     5. teplota > HIGH_TEMP_THRESHOLD:
-       nouzové otevření VŠECH hlavic na 30 °C (včetně hlavic označených jako vypnuté)
+       nouzové otevření VŠECH hlavic na 30 °C (včetně hlavic označených jako vypnuté);
+       u vypnutých hlavic se předem uloží původní stav (cílová teplota / režim vypnuto)
 
 Pokud je některá z přepínatelných hlavic v nastavení označená jako vypnutá,
 KasaControl ji neovládá v zónách 1–4, dokud teplota nepřesáhne HIGH_TEMP_THRESHOLD.
+Po poklesu teploty zpět do bezpečné zóny se vypnutým hlavicím obnoví jejich původní
+nastavení uložené před přehřátím (a poté se opět neovládají).
 """
 
 import argparse
@@ -42,7 +45,7 @@ DEFAULT_LOW_TARGET_TEMP = 5.0
 DEFAULT_HYSTERESIS = 0.5
 DEFAULT_TIMEOUT = 10
 DEFAULT_RETRY_INTERVAL = 60.0
-DEFAULT_HUB_CHECK_INTERVAL = 300.0
+DEFAULT_HUB_CHECK_INTERVAL = 60.0
 
 MIN_THRESHOLD_TEMP = 0.0
 MAX_THRESHOLD_TEMP = 120.0
@@ -399,6 +402,7 @@ def find_config_path(
     return None
 
 
+
 def load_kasa_config(
     config_path: Optional[str] = None,
     search_paths: Optional[Sequence[str]] = None,
@@ -529,11 +533,13 @@ def _lookup_profile_temperature(
     profile = source.get(zone)
     if not profile:
         return None
+
     alias_lower = str(alias or "").strip().lower()
     for name, temp in profile.items():
         if name.strip().lower() == alias_lower:
             return float(temp)
     return None
+
 
 
 def _is_child_online(child: Any) -> bool:
@@ -570,6 +576,210 @@ def _get_child_frost_protection(child: Any) -> bool:
             pass
 
     return False
+
+
+def _get_child_target_temperature(child: Any) -> Optional[float]:
+    """Vrátí aktuální cílovou teplotu hlavice KE100 (nebo None, pokud není známa)."""
+    features = getattr(child, "features", None) or {}
+    target_feature = features.get("target_temperature")
+    if target_feature is not None:
+        try:
+            val = getattr(target_feature, "value", None)
+            if val is not None:
+                fval = float(val)
+                if math.isfinite(fval):
+                    return fval
+        except (TypeError, ValueError):
+            pass
+
+    modules = getattr(child, "modules", None) or {}
+    temp_ctrl = modules.get("TemperatureControl")
+    if temp_ctrl is not None:
+        try:
+            val = getattr(temp_ctrl, "target_temperature", None)
+            if val is not None:
+                fval = float(val)
+                if math.isfinite(fval):
+                    return fval
+        except (TypeError, ValueError):
+            pass
+
+    sys_info = getattr(child, "sys_info", None)
+    if isinstance(sys_info, dict) and "target_temp" in sys_info:
+        try:
+            val = sys_info.get("target_temp")
+            if val is not None:
+                fval = float(val)
+                if math.isfinite(fval):
+                    return fval
+        except (TypeError, ValueError):
+            pass
+
+    return None
+
+
+def _get_child_current_temperature(child: Any) -> Optional[float]:
+    """Bezpečně přečte aktuální naměřenou teplotu hlavice nebo teploměru."""
+    features = getattr(child, "features", None) or {}
+    for feat_name in ("temperature", "current_temperature"):
+        feat = features.get(feat_name)
+        if feat is not None:
+            try:
+                val = getattr(feat, "value", None)
+                if val is not None:
+                    fval = float(val)
+                    if math.isfinite(fval):
+                        return round(fval, 1)
+            except (TypeError, ValueError):
+                pass
+
+    modules = getattr(child, "modules", None) or {}
+    for mod_name, attr_name in (("TemperatureSensor", "temperature"), ("TemperatureControl", "temperature")):
+        mod = modules.get(mod_name)
+        if mod is not None:
+            try:
+                val = getattr(mod, attr_name, None)
+                if val is not None:
+                    fval = float(val)
+                    if math.isfinite(fval):
+                        return round(fval, 1)
+            except (TypeError, ValueError):
+                pass
+
+    sys_info = getattr(child, "sys_info", None)
+    if isinstance(sys_info, dict):
+        for key in ("current_temp", "temperature"):
+            if key in sys_info:
+                try:
+                    val = sys_info.get(key)
+                    if val is not None:
+                        fval = float(val)
+                        if math.isfinite(fval):
+                            return round(fval, 1)
+                except (TypeError, ValueError):
+                    pass
+
+    return None
+
+
+def _get_child_humidity(child: Any) -> Optional[float]:
+    """Bezpečně přečte vlhkost z teploměru/čidla, pokud ji zařízení poskytuje."""
+    features = getattr(child, "features", None) or {}
+    feat = features.get("humidity")
+    if feat is not None:
+        try:
+            val = getattr(feat, "value", None)
+            if val is not None:
+                fval = float(val)
+                if math.isfinite(fval):
+                    return round(fval, 1)
+        except (TypeError, ValueError):
+            pass
+
+    modules = getattr(child, "modules", None) or {}
+    mod = modules.get("HumiditySensor")
+    if mod is not None:
+        try:
+            val = getattr(mod, "humidity", None)
+            if val is not None:
+                fval = float(val)
+                if math.isfinite(fval):
+                    return round(fval, 1)
+        except (TypeError, ValueError):
+            pass
+
+    sys_info = getattr(child, "sys_info", None)
+    if isinstance(sys_info, dict):
+        for key in ("current_humidity", "humidity"):
+            if key in sys_info:
+                try:
+                    val = sys_info.get(key)
+                    if val is not None:
+                        fval = float(val)
+                        if math.isfinite(fval):
+                            return round(fval, 1)
+                except (TypeError, ValueError):
+                    pass
+
+    return None
+
+
+def _is_temperature_sensor(child: Any) -> bool:
+    """Ověří, zda podřízené zařízení na bráně KH100 je samostatný teploměr (ne hlavice KE100)."""
+    if _is_ke100_thermostat(child):
+        return False
+
+    features = getattr(child, "features", None) or {}
+    if "temperature" in features or "current_temperature" in features:
+        return True
+
+    modules = getattr(child, "modules", None) or {}
+    if "TemperatureSensor" in modules:
+        return True
+
+    sys_info = getattr(child, "sys_info", None)
+    if isinstance(sys_info, dict) and ("current_temp" in sys_info or "temperature" in sys_info):
+        return True
+
+    model = str(getattr(child, "model", "") or "").upper()
+    return any(tag in model for tag in ("T310", "T315", "T31", "TEMP"))
+
+
+def _collect_hub_devices_overview(
+    hub: Any,
+    allowed_devices: Sequence[str] = (),
+) -> List[Dict[str, Any]]:
+    """Sestaví seřazený přehled všech hlavic KE100 a připojených teploměrů na hubu."""
+    order_lookup = {name.strip().lower(): idx for idx, name in enumerate(TOGGLEABLE_THERMOSTATS)}
+    thermostats: List[Dict[str, Any]] = []
+    thermometers: List[Dict[str, Any]] = []
+
+    for child in _get_hub_children(hub):
+        alias = str(getattr(child, "alias", None) or getattr(child, "device_id", None) or "Zařízení").strip()
+        device_id = getattr(child, "device_id", None)
+        model = getattr(child, "model", None)
+        online = _is_child_online(child)
+
+        if _is_ke100_thermostat(child):
+            if not _child_matches_filter(child, allowed_devices):
+                continue
+            target_temp = _get_child_target_temperature(child)
+            thermostats.append(
+                {
+                    "alias": alias,
+                    "device_id": device_id,
+                    "kind": "thermostat",
+                    "model": model,
+                    "online": online,
+                    "current_temperature": _get_child_current_temperature(child),
+                    "target_temperature": round(target_temp, 1) if target_temp is not None else None,
+                    "frost_protection_on": _get_child_frost_protection(child),
+                    "humidity": _get_child_humidity(child),
+                }
+            )
+        elif _is_temperature_sensor(child):
+            thermometers.append(
+                {
+                    "alias": alias,
+                    "device_id": device_id,
+                    "kind": "thermometer",
+                    "model": model,
+                    "online": online,
+                    "current_temperature": _get_child_current_temperature(child),
+                    "target_temperature": None,
+                    "frost_protection_on": False,
+                    "humidity": _get_child_humidity(child),
+                }
+            )
+
+    thermostats.sort(
+        key=lambda item: (
+            order_lookup.get(item["alias"].strip().lower(), len(order_lookup)),
+            item["alias"].strip().lower(),
+        )
+    )
+    thermometers.sort(key=lambda item: item["alias"].strip().lower())
+    return thermostats + thermometers
 
 
 async def _connect_hub(config: Dict[str, Any]) -> Any:
@@ -770,15 +980,19 @@ async def apply_zone_profile(
     device_switches: Optional[Dict[str, bool]] = None,
     overheat_temp: float = DEFAULT_HIGH_TARGET_TEMP,
     zone_profiles: Optional[Dict[str, Dict[str, float]]] = None,
+    overheat_backup: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Připojí se ke KH100 a nastaví hlavice KE100 podle zvolené teplotní zóny.
 
-    - ``ZONE_OFF``: vypne všechny aktivní hlavice (vypnuté v nastavení přeskočí).
+    - ``ZONE_OFF``: vypne všechny aktivní hlavice (vypnuté v nastavení přeskočí,
+      případně obnoví jejich zálohu z ``overheat_backup``).
     - ``ZONE_LOW_MIDDLE`` / ``ZONE_MIDDLE`` / ``ZONE_HIGH_MIDDLE``: nastaví cílovou
       teplotu každé aktivní hlavice podle ``ZONE_PROFILES[zone]`` (hlavice vypnuté
-      přepínačem v nastavení přeskočí).
+      přepínačem v nastavení přeskočí, případně obnoví jejich zálohu z ``overheat_backup``).
     - ``ZONE_OVERHEAT``: nouzově otevře VŠECHNY hlavice na ``overheat_temp`` (30 °C),
-      včetně hlavic označených v nastavení jako vypnuté.
+      včetně hlavic označených v nastavení jako vypnuté. Pokud je předán slovník
+      ``overheat_backup``, uloží se do něj původní stav vypnuté hlavice (klíč je
+      ``alias.strip().lower()``) před prvním úspěšným nastavením na ``overheat_temp``.
     """
     if zone not in ZONE_ORDER:
         raise ValueError(f"Neznámá teplotní zóna: {zone}")
@@ -804,17 +1018,70 @@ async def apply_zone_profile(
 
         for child in thermostats:
             alias = getattr(child, "alias", None) or getattr(child, "device_id", "KE100")
+            alias_key = str(alias).strip().lower()
+            is_enabled = _is_child_enabled_by_switch(alias, switches)
 
-            # Pokud je hlavice v nastavení vypnuta a nejsme v nouzovém přehřátí, neovládáme ji
-            if zone != ZONE_OVERHEAT and not _is_child_enabled_by_switch(alias, switches):
+            # Pokud je hlavice v nastavení vypnuta a nejsme v nouzovém přehřátí,
+            # obnovíme její případný stav uložený před přehřátím, jinak ji přeskočíme.
+            if zone != ZONE_OVERHEAT and not is_enabled:
+                if overheat_backup is not None and alias_key in overheat_backup:
+                    if not _is_child_online(child):
+                        msg = f"{alias}: hlavice je offline"
+                        print(f"[kasa][warn] {msg}")
+                        failed.append(msg)
+                        continue
+
+                    saved = overheat_backup[alias_key]
+                    saved_frost = bool(saved.get("frost_protection_on", False))
+                    saved_temp = saved.get("target_temperature")
+                    try:
+                        if saved_frost:
+                            changed, msg = await _set_child_off(child)
+                        elif saved_temp is not None:
+                            changed, msg = await _set_child_target_temperature(child, float(saved_temp))
+                        else:
+                            overheat_backup.pop(alias_key, None)
+                            skipped.append(f"{alias}: ovládání vypnuto v nastavení")
+                            continue
+
+                        overheat_backup.pop(alias_key, None)
+                        restored_msg = f"{msg} (obnoveno po přehřátí)"
+                        if changed:
+                            print(f"[kasa] [{zone}] {restored_msg}")
+                            updated.append(restored_msg)
+                        else:
+                            skipped.append(restored_msg)
+                    except Exception as exc:
+                        err_msg = f"{alias}: chyba nastavení ({exc})"
+                        print(f"[kasa][error] [{zone}] {err_msg}")
+                        failed.append(err_msg)
+                    continue
+
                 skipped.append(f"{alias}: ovládání vypnuto v nastavení")
                 continue
+
+            # Zapnutá hlavice mimo přehřátí se řídí běžným profilem zóny; případnou zálohu odstraníme.
+            if zone != ZONE_OVERHEAT and is_enabled and overheat_backup is not None:
+                overheat_backup.pop(alias_key, None)
 
             if not _is_child_online(child):
                 msg = f"{alias}: hlavice je offline"
                 print(f"[kasa][warn] {msg}")
                 failed.append(msg)
                 continue
+
+            pending_snapshot: Optional[Dict[str, Any]] = None
+            if (
+                zone == ZONE_OVERHEAT
+                and not is_enabled
+                and overheat_backup is not None
+                and alias_key not in overheat_backup
+            ):
+                pending_snapshot = {
+                    "alias": alias,
+                    "frost_protection_on": _get_child_frost_protection(child),
+                    "target_temperature": _get_child_target_temperature(child),
+                }
 
             try:
                 if zone == ZONE_OFF:
@@ -828,6 +1095,9 @@ async def apply_zone_profile(
                         continue
                     changed, msg = await _set_child_target_temperature(child, desired_temp)
 
+                if pending_snapshot is not None:
+                    overheat_backup[alias_key] = pending_snapshot
+
                 if changed:
                     print(f"[kasa] [{zone}] {msg}")
                     updated.append(msg)
@@ -838,6 +1108,13 @@ async def apply_zone_profile(
                 print(f"[kasa][error] [{zone}] {err_msg}")
                 failed.append(err_msg)
 
+        if updated:
+            try:
+                await hub.update()
+            except Exception:
+                pass
+
+        devices_overview = _collect_hub_devices_overview(hub, config.get("devices") or ())
         return {
             "hub_alias": getattr(hub, "alias", None) or config.get("hub_host") or "KH100",
             "zone": zone,
@@ -846,6 +1123,7 @@ async def apply_zone_profile(
             "skipped": skipped,
             "failed": failed,
             "all_ok": len(failed) == 0,
+            "devices_overview": devices_overview,
         }
     finally:
         try:
@@ -900,12 +1178,13 @@ async def read_thermostats_status(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def check_hub_connection(config: Dict[str, Any]) -> Dict[str, Any]:
-    """Ověří připojení ke Kasa bráně KH100 a vrátí její základní identifikaci."""
+    """Ověří připojení ke Kasa bráně KH100 a vrátí její základní identifikaci a přehled zařízení."""
     hub = await _connect_hub(config)
     try:
         return {
             "hub_alias": getattr(hub, "alias", None) or config.get("hub_host") or "KH100",
             "hub_host": getattr(hub, "host", None) or config.get("hub_host"),
+            "devices_overview": _collect_hub_devices_overview(hub, config.get("devices") or ()),
         }
     finally:
         try:
@@ -965,6 +1244,7 @@ class KasaThermostatController:
         self._enabled: bool = bool(enabled)
         self._device_switches: Dict[str, bool] = normalize_device_switches(device_switches)
         self._zone_profiles: Dict[str, Dict[str, float]] = normalize_zone_profiles(zone_profiles)
+        self._overheat_backup: Dict[str, Dict[str, Any]] = {}
         self._desired_zone: Optional[str] = None
         self._applied_zone: Optional[str] = None
         self._last_attempt_zone: Optional[str] = None
@@ -972,6 +1252,8 @@ class KasaThermostatController:
         self._last_error: Optional[str] = None
         self._hub_connected: Optional[bool] = None
         self._hub_error: Optional[str] = None
+        self._devices_overview: List[Dict[str, Any]] = []
+        self._devices_updated_at: Optional[float] = None
         self._last_hub_check_ts: float = 0.0
         self._last_hub_check_error_logged: Optional[str] = None
         self._config: Optional[Dict[str, Any]] = None
@@ -999,6 +1281,11 @@ class KasaThermostatController:
     def zone_profiles(self) -> Dict[str, Dict[str, float]]:
         with self._lock:
             return {zone: dict(temps) for zone, temps in self._zone_profiles.items()}
+
+    @property
+    def overheat_backup(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            return {key: dict(val) for key, val in self._overheat_backup.items()}
 
     @property
     def desired_zone(self) -> Optional[str]:
@@ -1032,6 +1319,11 @@ class KasaThermostatController:
                 "hub_connected": self._hub_connected,
                 "hub_error": self._hub_error,
             }
+
+    def get_devices_overview(self) -> Tuple[List[Dict[str, Any]], Optional[float]]:
+        """Vrátí kopii přehledu aktuálních a nastavených teplot hlavic a teploměrů."""
+        with self._lock:
+            return [dict(item) for item in self._devices_overview], self._devices_updated_at
 
     @property
     def is_configured(self) -> bool:
@@ -1098,11 +1390,16 @@ class KasaThermostatController:
         with self._lock:
             if self._device_switches == normalized:
                 return
-            # Pokud byla některá hlavice nově zapnuta, znovu aplikujeme aktuální zónu.
-            re_enabled = any(
-                normalized[name] and not self._device_switches.get(name, True)
+            # Pokud byla některá hlavice nově zapnuta, zahodíme její zálohu po přehřátí
+            # a znovu aplikujeme aktuální zónu.
+            re_enabled_names = [
+                name
                 for name in TOGGLEABLE_THERMOSTATS
-            )
+                if normalized[name] and not self._device_switches.get(name, True)
+            ]
+            re_enabled = bool(re_enabled_names)
+            for name in re_enabled_names:
+                self._overheat_backup.pop(name.strip().lower(), None)
             self._device_switches = normalized
             print(f"[kasa] Aktualizovány přepínače hlavic: {normalized}")
             if re_enabled and self._desired_zone is not None:
@@ -1178,6 +1475,7 @@ class KasaThermostatController:
         if sensor_temperature is None:
             return None
 
+
         temp = float(sensor_temperature)
         with self._lock:
             low = self.low_temp_threshold
@@ -1243,6 +1541,7 @@ class KasaThermostatController:
         if not self.enabled or sensor_temperature is None:
             return None
 
+
         with self._lock:
             current_zone = self._desired_zone
 
@@ -1252,6 +1551,7 @@ class KasaThermostatController:
         with self._lock:
             if not self._enabled:
                 return None
+
 
             if new_zone is not None:
                 if self._desired_zone != new_zone:
@@ -1284,6 +1584,7 @@ class KasaThermostatController:
         with self._lock:
             switches_snapshot = dict(self._device_switches)
             profiles_snapshot = {zone: dict(temps) for zone, temps in self._zone_profiles.items()}
+            backup_copy = {key: dict(val) for key, val in self._overheat_backup.items()}
 
         try:
             result = asyncio.run(
@@ -1293,11 +1594,21 @@ class KasaThermostatController:
                     device_switches=switches_snapshot,
                     overheat_temp=self.high_target_temp,
                     zone_profiles=profiles_snapshot,
+                    overheat_backup=backup_copy,
                 )
             )
             now = time.monotonic()
-            if result["all_ok"]:
-                with self._lock:
+            with self._lock:
+                for key in list(self._overheat_backup.keys()):
+                    if key not in backup_copy:
+                        self._overheat_backup.pop(key, None)
+                for key, snapshot in backup_copy.items():
+                    alias = snapshot.get("alias", key)
+                    if not _is_child_enabled_by_switch(alias, self._device_switches):
+                        if key not in self._overheat_backup:
+                            self._overheat_backup[key] = dict(snapshot)
+
+                if result["all_ok"]:
                     if (
                         self._device_switches == switches_snapshot
                         and self._zone_profiles == profiles_snapshot
@@ -1305,19 +1616,16 @@ class KasaThermostatController:
                     ):
                         self._applied_zone = zone
                     self._last_error = None
-                    self._hub_connected = True
-                    self._hub_error = None
-                    self._last_hub_check_ts = now
-                    self._last_hub_check_error_logged = None
-                return True
-
-            with self._lock:
-                self._last_error = "; ".join(result["failed"])
+                else:
+                    self._last_error = "; ".join(result["failed"])
                 self._hub_connected = True
                 self._hub_error = None
+                if isinstance(result.get("devices_overview"), list):
+                    self._devices_overview = [dict(item) for item in result["devices_overview"]]
+                    self._devices_updated_at = time.time()
                 self._last_hub_check_ts = now
                 self._last_hub_check_error_logged = None
-            return False
+            return bool(result["all_ok"])
         except ImportError as exc:
             with self._lock:
                 self._last_error = str(exc)
@@ -1347,10 +1655,13 @@ class KasaThermostatController:
             return False
 
         try:
-            asyncio.run(check_hub_connection(self._config))
+            info = asyncio.run(check_hub_connection(self._config))
             with self._lock:
                 self._hub_connected = True
                 self._hub_error = None
+                if isinstance(info, dict) and isinstance(info.get("devices_overview"), list):
+                    self._devices_overview = [dict(item) for item in info["devices_overview"]]
+                    self._devices_updated_at = time.time()
                 self._last_hub_check_ts = time.monotonic()
                 self._last_hub_check_error_logged = None
             return True

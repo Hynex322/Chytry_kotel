@@ -17,7 +17,7 @@
                 justify-content: center;
                 min-height: 100vh;
                 margin: 0;
-                padding: 16px 12px 28px;
+                padding: 10px 14px 12px;
                 overflow-x: hidden;
             }
             .alarmed {
@@ -30,30 +30,37 @@
             }
             .main {
                 width: 100%;
-                max-width: 960px;
-                margin: 12px auto 0;
+                max-width: 1040px;
+                margin: 0 auto;
                 text-align: center;
             }
             .main h1 {
-                margin: 0 0 12px 0;
-                font-size: 2rem;
+                margin: 0 0 8px 0;
+                font-size: 1.65rem;
             }
             .stats {
-                font-size: 1.05rem;
-                line-height: 1.65;
-                margin-bottom: 14px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 24px;
+                font-size: 1rem;
+                line-height: 1.45;
+                margin-bottom: 8px;
+            }
+            .stats-temps {
+                text-align: left;
             }
             .stats-main {
-                font-size: 1.35rem;
+                font-size: 1.3rem;
                 font-weight: bold;
             }
             .bar {
                 width: 100%;
-                max-width: 340px;
+                max-width: 520px;
                 border-radius: 10px;
-                height: 8px;
+                height: 7px;
                 background-color: #666;
-                margin: 12px auto 18px;
+                margin: 6px auto 10px;
                 overflow: hidden;
             }
             .inner {
@@ -65,11 +72,11 @@
             .graph {
                 border-radius: 10px;
                 background-color: #666;
-                height: 280px;
+                height: 220px;
                 width: 100%;
-                max-width: 700px;
-                margin: 20px auto 0;
-                padding: 16px 12px 12px;
+                max-width: 920px;
+                margin: 12px auto 0;
+                padding: 12px 12px 8px;
                 display: flex;
                 flex-direction: row;
                 justify-content: center;
@@ -172,10 +179,10 @@
             }
             .actions-table {
                 width: 100%;
-                max-width: 440px;
+                max-width: 520px;
                 margin: 0 auto;
                 border-collapse: separate;
-                border-spacing: 6px;
+                border-spacing: 5px;
                 table-layout: fixed;
                 background: transparent;
                 border: none;
@@ -183,8 +190,8 @@
             .actions-table td {
                 border: 2px solid #1f1f1f;
                 border-radius: 10px;
-                padding: 4px;
-                height: 64px;
+                padding: 3px;
+                height: 48px;
                 background-color: #555;
             }
             .odkaz {
@@ -203,8 +210,8 @@
                 justify-content: center;
                 width: 100%;
                 height: 100%;
-                min-height: 48px;
-                padding: 6px 4px;
+                min-height: 38px;
+                padding: 4px 6px;
                 border: none;
                 border-radius: 8px;
                 font-size: 15px;
@@ -475,6 +482,96 @@
                 background-color: #262626;
                 color: white;
             }
+            .devices-overview-card {
+                width: 100%;
+                max-width: 920px;
+                margin: 12px auto 0;
+                padding: 10px 12px;
+                background-color: #4a4a4a;
+                border: 2px solid #222;
+                border-radius: 10px;
+                text-align: left;
+            }
+            .devices-overview-card h2 {
+                margin: 0 0 8px 0;
+                font-size: 16px;
+                text-align: center;
+            }
+            .devices-overview-grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 14px;
+                align-items: start;
+            }
+            .devices-overview-group {
+                background-color: #424242;
+                border: 1px solid #2b2b2b;
+                border-radius: 8px;
+                padding: 8px 10px 6px;
+                min-width: 0;
+            }
+            .devices-overview-group h3 {
+                margin: 0 0 4px 0;
+                font-size: 14px;
+                text-align: center;
+                color: #f0f0f0;
+            }
+            .devices-overview-table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 13.5px;
+            }
+            .devices-overview-table th,
+            .devices-overview-table td {
+                padding: 4px 8px;
+                border-bottom: 1px solid #383838;
+                vertical-align: middle;
+            }
+            .devices-overview-table thead th {
+                color: #ddd;
+                font-size: 13px;
+                border-bottom: 2px solid #2e2e2e;
+            }
+            .devices-overview-table th:nth-child(2),
+            .devices-overview-table th:nth-child(3),
+            .devices-overview-table td:nth-child(2),
+            .devices-overview-table td:nth-child(3) {
+                text-align: right;
+                white-space: nowrap;
+            }
+            .devices-overview-table tbody tr:last-child td {
+                border-bottom: none;
+            }
+            .device-badge {
+                display: inline-block;
+                margin-left: 6px;
+                padding: 2px 6px;
+                border-radius: 6px;
+                font-size: 11px;
+                font-weight: bold;
+                background-color: #007ea8;
+                color: white;
+                vertical-align: middle;
+            }
+            .device-badge-offline {
+                background-color: #b83232;
+            }
+            .device-humidity {
+                display: block;
+                font-size: 11px;
+                color: #b9e3f5;
+                margin-top: 2px;
+            }
+            .device-target-off {
+                color: #ff9c9c;
+                font-weight: bold;
+            }
+            .devices-overview-empty {
+                text-align: center !important;
+                color: #ccc;
+                font-style: italic;
+                padding: 12px 8px;
+            }
             .servo-section {
                 margin-top: 0;
                 padding-top: 14px;
@@ -545,9 +642,10 @@
                 display: flex;
                 align-items: center;
                 gap: 12px;
+                width: 340px;
                 max-width: 380px;
-                margin: 10px auto 4px;
-                padding: 10px 14px;
+                margin: 0;
+                padding: 8px 12px;
                 background-color: #3a3a3a;
                 border: 2px solid #222;
                 border-radius: 10px;
@@ -699,10 +797,23 @@
             }
 
             @media (max-width: 760px) {
+                .stats {
+                    display: block;
+                }
+                .stats-temps {
+                    text-align: center;
+                }
+                .servo-visual {
+                    width: auto;
+                    margin: 8px auto 4px;
+                }
                 .kasa-panel {
                     grid-template-columns: 1fr;
                     max-width: 440px;
                     gap: 14px;
+                }
+                .devices-overview-grid {
+                    grid-template-columns: 1fr;
                 }
             }
 
@@ -741,6 +852,9 @@
                     display: block;
                     height: 58px;
                 }
+                .button {
+                    min-height: 46px;
+                }
                 .graph {
                     height: 220px;
                     padding: 12px 6px 8px;
@@ -773,6 +887,16 @@
                 }
                 .servo-pos-btn {
                     flex: 1 1 42%;
+                }
+                .devices-overview-card {
+                    padding: 12px 10px;
+                }
+                .devices-overview-table {
+                    font-size: 13px;
+                }
+                .devices-overview-table th,
+                .devices-overview-table td {
+                    padding: 7px 6px;
                 }
             }
 
@@ -810,9 +934,11 @@
         <div class="main">
             <h1>Kotel</h1>
             <div class="stats">
-                <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
-                <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
-                <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
+                <div class="stats-temps">
+                    <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
+                    <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
+                    <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
+                </div>
                 {% set init_mode = servo_mode|default('auto') %}
                 {% set init_pct = servo_percent if servo_percent is not none else (0 if init_mode == 'prikladani' else none) %}
                 {% if init_mode == 'prikladani' %}
@@ -940,7 +1066,7 @@
                 </button>
                 <div class="kasa-devices" id="kasa-devices">
                     <h3>Jednotlivé hlavice</h3>
-                    <p class="kasa-devices-note">Vypnuté hlavice se neovládají, dokud teplota nepřesáhne HIGH.</p>
+                    <p class="kasa-devices-note">Vypnuté hlavice se neovládají, dokud teplota nepřesáhne HIGH (po ochlazení se vrátí jejich původní nastavení).</p>
                     {% set dev_switches = kasa_device_switches|default({}) %}
                     {% set device_labels = {
                         'Termostat u Kuby': 'Kubův pokoj',
@@ -1150,6 +1276,111 @@
 
             </div>
 
+            <div class="devices-overview-card" id="devices-overview-card">
+                <h2>Přehled teplot hlavic a teploměrů</h2>
+                {% set overview_labels = {
+                    'Termostat u Kuby': 'Kubův pokoj',
+                    'Termostat ložnice': 'Ložnice',
+                    'Termostat koupelna patro': 'Koupelna patro',
+                    'Term.pracovna': 'Pracovna',
+                    'Hynkův pokoj': 'Hynkův pokoj'
+                } %}
+                {% set thermostat_items = (kasa_devices_overview|default([])) | selectattr('kind', 'equalto', 'thermostat') | list %}
+                {% set thermometer_items = (kasa_devices_overview|default([])) | rejectattr('kind', 'equalto', 'thermostat') | list %}
+                <div class="devices-overview-grid">
+                    <div class="devices-overview-group">
+                        <h3>Hlavice</h3>
+                        <table class="devices-overview-table" id="devices-overview-table">
+                            <thead>
+                                <tr>
+                                    <th>Zařízení</th>
+                                    <th>Aktuální</th>
+                                    <th>Nastaveno</th>
+                                </tr>
+                            </thead>
+                            <tbody id="devices-overview-body">
+                                {% if thermostat_items %}
+                                {% for dev in thermostat_items %}
+                                <tr>
+                                    <td>
+                                        {{ overview_labels.get(dev.alias, dev.alias) }}
+                                        {% if dev.online is false %}
+                                            <span class="device-badge device-badge-offline">Offline</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if dev.current_temperature is not none %}
+                                            {{ '%.1f'|format(dev.current_temperature) }} °C
+                                        {% else %}
+                                            —
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if dev.frost_protection_on %}
+                                            <span class="device-target-off">Vypnuto</span>
+                                        {% elif dev.target_temperature is not none %}
+                                            {{ '%.1f'|format(dev.target_temperature) }} °C
+                                        {% else %}
+                                            —
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                                {% else %}
+                                <tr>
+                                    <td colspan="3" class="devices-overview-empty">{% if kasa_hub_connected is false %}Kasa Hub není připojen.{% else %}Čekám na data z hlavic…{% endif %}</td>
+                                </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="devices-overview-group">
+                        <h3>Teploměry</h3>
+                        <table class="devices-overview-table" id="thermometers-overview-table">
+                            <thead>
+                                <tr>
+                                    <th>Zařízení</th>
+                                    <th>Aktuální</th>
+                                    <th>Vlhkost</th>
+                                </tr>
+                            </thead>
+                            <tbody id="thermometers-overview-body">
+                                {% if thermometer_items %}
+                                {% for dev in thermometer_items %}
+                                <tr>
+                                    <td>
+                                        {{ overview_labels.get(dev.alias, dev.alias) }}
+                                        {% if dev.online is false %}
+                                            <span class="device-badge device-badge-offline">Offline</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if dev.current_temperature is not none %}
+                                            {{ '%.1f'|format(dev.current_temperature) }} °C
+                                        {% else %}
+                                            —
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if dev.humidity is not none %}
+                                            {{ '%.0f'|format(dev.humidity) }} %
+                                        {% else %}
+                                            —
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                                {% else %}
+                                <tr>
+                                    <td colspan="3" class="devices-overview-empty">{% if kasa_hub_connected is false %}Kasa Hub není připojen.{% else %}Žádné připojené teploměry.{% endif %}</td>
+                                </tr>
+                                {% endif %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
             <div id="alarm_place"></div>
             <!--<div class="alarm"></div>
 
@@ -1289,11 +1520,137 @@
             }
         }
 
+        var DEVICE_LABELS_MAP = {
+            "Termostat u Kuby": "Kubův pokoj",
+            "Termostat ložnice": "Ložnice",
+            "Termostat koupelna patro": "Koupelna patro",
+            "Term.pracovna": "Pracovna",
+            "Hynkův pokoj": "Hynkův pokoj"
+        };
+
+        function _appendOverviewEmptyRow(tbody, message)
+        {
+            var emptyRow = document.createElement("tr");
+            var emptyCell = document.createElement("td");
+            emptyCell.colSpan = 3;
+            emptyCell.className = "devices-overview-empty";
+            emptyCell.textContent = message;
+            emptyRow.appendChild(emptyCell);
+            tbody.appendChild(emptyRow);
+        }
+
+        function _appendDeviceNameCell(tr, dev)
+        {
+            var nameTd = document.createElement("td");
+            var rawAlias = String(dev.alias || dev.device_id || "Zařízení");
+            nameTd.textContent = DEVICE_LABELS_MAP[rawAlias] || rawAlias;
+            if (dev.online === false) {
+                var offBadge = document.createElement("span");
+                offBadge.className = "device-badge device-badge-offline";
+                offBadge.textContent = "Offline";
+                nameTd.appendChild(offBadge);
+            }
+            tr.appendChild(nameTd);
+        }
+
+        function _clearElement(el)
+        {
+            while (el.firstChild) {
+                el.removeChild(el.firstChild);
+            }
+        }
+
+        function renderDevicesOverview(devices, hubConnected)
+        {
+            var headsBody = document.getElementById("devices-overview-body");
+            var thermBody = document.getElementById("thermometers-overview-body");
+            var list = Array.isArray(devices) ? devices : [];
+            var thermostats = [];
+            var thermometers = [];
+
+            for (var i = 0; i < list.length; i++) {
+                var item = list[i] || {};
+                if (item.kind === "thermostat") {
+                    thermostats.push(item);
+                } else {
+                    thermometers.push(item);
+                }
+            }
+
+            if (headsBody) {
+                _clearElement(headsBody);
+                if (thermostats.length === 0) {
+                    _appendOverviewEmptyRow(
+                        headsBody,
+                        hubConnected === false ? "Kasa Hub není připojen." : "Čekám na data z hlavic…"
+                    );
+                } else {
+                    for (var h = 0; h < thermostats.length; h++) {
+                        var dev = thermostats[h];
+                        var tr = document.createElement("tr");
+                        _appendDeviceNameCell(tr, dev);
+
+                        var curTd = document.createElement("td");
+                        curTd.textContent = (typeof dev.current_temperature === "number" && isFinite(dev.current_temperature))
+                            ? dev.current_temperature.toFixed(1) + " °C"
+                            : "—";
+                        tr.appendChild(curTd);
+
+                        var tgtTd = document.createElement("td");
+                        if (dev.frost_protection_on === true) {
+                            var offSpan = document.createElement("span");
+                            offSpan.className = "device-target-off";
+                            offSpan.textContent = "Vypnuto";
+                            tgtTd.appendChild(offSpan);
+                        } else if (typeof dev.target_temperature === "number" && isFinite(dev.target_temperature)) {
+                            tgtTd.textContent = dev.target_temperature.toFixed(1) + " °C";
+                        } else {
+                            tgtTd.textContent = "—";
+                        }
+                        tr.appendChild(tgtTd);
+                        headsBody.appendChild(tr);
+                    }
+                }
+            }
+
+            if (thermBody) {
+                _clearElement(thermBody);
+                if (thermometers.length === 0) {
+                    _appendOverviewEmptyRow(
+                        thermBody,
+                        hubConnected === false ? "Kasa Hub není připojen." : "Žádné připojené teploměry."
+                    );
+                } else {
+                    for (var t = 0; t < thermometers.length; t++) {
+                        var sensor = thermometers[t];
+                        var str = document.createElement("tr");
+                        _appendDeviceNameCell(str, sensor);
+
+                        var scurTd = document.createElement("td");
+                        scurTd.textContent = (typeof sensor.current_temperature === "number" && isFinite(sensor.current_temperature))
+                            ? sensor.current_temperature.toFixed(1) + " °C"
+                            : "—";
+                        str.appendChild(scurTd);
+
+                        var humTd = document.createElement("td");
+                        humTd.textContent = (typeof sensor.humidity === "number" && isFinite(sensor.humidity))
+                            ? sensor.humidity.toFixed(0) + " %"
+                            : "—";
+                        str.appendChild(humTd);
+                        thermBody.appendChild(str);
+                    }
+                }
+            }
+        }
+
         function applyKasaStateToUI(data, forceInputs, forceProfiles)
         {
             if (!data) { return; }
             if (Object.prototype.hasOwnProperty.call(data, "hub_connected")) {
                 updateKasaHubIndicator(data.hub_connected, data.hub_error);
+            }
+            if (Object.prototype.hasOwnProperty.call(data, "devices_overview")) {
+                renderDevicesOverview(data.devices_overview, data.hub_connected);
             }
             var toggleInput = document.getElementById("kasa-toggle-input");
             var toggleStatus = document.getElementById("kasa-toggle-status");
