@@ -403,6 +403,37 @@ def find_config_path(
 
 
 
+def _normalize_hub_host_list(
+    raw_value: Any,
+    field_name: str,
+    resolved: str,
+    allow_string: bool = False,
+) -> List[str]:
+    """Zvaliduje a normalizuje seznam IP adres/hostnamů hubů z konfigurace."""
+    if raw_value is None:
+        return []
+    if isinstance(raw_value, bool):
+        raise ValueError(
+            f"Pole '{field_name}' v {resolved} musí být seznam IP adres."
+        )
+    if allow_string and isinstance(raw_value, str):
+        item = raw_value.strip()
+        return [item] if item else []
+    if isinstance(raw_value, list):
+        hosts: List[str] = []
+        for elem in raw_value:
+            if not isinstance(elem, str):
+                raise ValueError(
+                    f"Pole '{field_name}' v {resolved} musí obsahovat pouze textové řetězce (IP adresy)."
+                )
+            stripped = elem.strip()
+            if stripped:
+                hosts.append(stripped)
+        return hosts
+    expected = "seznam IP adres nebo textový řetězec" if allow_string else "seznam IP adres"
+    raise ValueError(f"Pole '{field_name}' v {resolved} musí být {expected}.")
+
+
 def load_kasa_config(
     config_path: Optional[str] = None,
     search_paths: Optional[Sequence[str]] = None,
@@ -445,9 +476,39 @@ def load_kasa_config(
             f"V konfiguračním souboru {resolved} musí být vyplněna pole 'username' a 'password'."
         )
 
-    hub_host = data.get("hub_host")
-    if hub_host is not None:
-        hub_host = str(hub_host).strip() or None
+    raw_hub_host = data.get("hub_host")
+    if raw_hub_host is not None:
+        hub_host: Optional[str] = str(raw_hub_host).strip() or None
+    else:
+        hub_host = None
+
+    hub_hosts = _normalize_hub_host_list(
+        data.get("hub_hosts"),
+        field_name="hub_hosts",
+        resolved=resolved,
+        allow_string=False,
+    )
+    raw_extra_hosts = _normalize_hub_host_list(
+        data.get("extra_hub_hosts"),
+        field_name="extra_hub_hosts",
+        resolved=resolved,
+        allow_string=True,
+    )
+
+    if not hub_host and hub_hosts:
+        hub_host = hub_hosts[0]
+        candidate_extra_hosts = hub_hosts[1:] + raw_extra_hosts
+    else:
+        candidate_extra_hosts = hub_hosts + raw_extra_hosts
+
+    seen_hosts = {hub_host.lower()} if hub_host else set()
+    extra_hub_hosts: List[str] = []
+    for host in candidate_extra_hosts:
+        host_key = host.lower()
+        if host_key in seen_hosts:
+            continue
+        seen_hosts.add(host_key)
+        extra_hub_hosts.append(host)
 
     raw_devices = data.get("devices")
     if raw_devices is None:
@@ -468,6 +529,7 @@ def load_kasa_config(
     return (
         {
             "hub_host": hub_host,
+            "extra_hub_hosts": extra_hub_hosts,
             "username": username,
             "password": password,
             "devices": devices,
@@ -780,6 +842,106 @@ def _collect_hub_devices_overview(
     )
     thermometers.sort(key=lambda item: item["alias"].strip().lower())
     return thermostats + thermometers
+
+
+def _merge_devices_overview(
+    device_lists: Sequence[List[Dict[str, Any]]],
+) -> List[Dict[str, Any]]:
+    """Sloučí přehledy zařízení z více hubů bez duplicit a deterministicky je seřadí."""
+    order_lookup = {name.strip().lower(): idx for idx, name in enumerate(TOGGLEABLE_THERMOSTATS)}
+    seen_keys = set()
+    merged: List[Dict[str, Any]] = []
+
+    for device_list in device_lists:
+        for item in device_list or ():
+            device_id = item.get("device_id")
+            if device_id is not None and str(device_id).strip():
+                dedupe_key: Tuple[str, ...] = ("id", str(device_id).strip().lower())
+            else:
+                kind_key = str(item.get("kind") or "").strip().lower()
+                alias_key = str(item.get("alias") or "").strip().lower()
+                dedupe_key = ("alias", kind_key, alias_key)
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            merged.append(dict(item))
+
+    def _sort_key(item: Dict[str, Any]) -> Tuple[int, int, str]:
+        kind = str(item.get("kind") or "").strip().lower()
+        alias_lower = str(item.get("alias") or "").strip().lower()
+        if kind == "thermostat":
+            return (0, order_lookup.get(alias_lower, len(order_lookup)), alias_lower)
+        return (1, 0, alias_lower)
+
+    merged.sort(key=_sort_key)
+    return merged
+
+
+async def _collect_extra_hubs_devices_overview(
+    config: Dict[str, Any],
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Načte zařízení (teploměry i případné hlavice) z dalších hubů v ``extra_hub_hosts``.
+
+    Případná chyba dalšího hubu nikdy nevyhodí výjimku — pouze se zaloguje varování
+    a vrátí se seznam chyb, aby nebylo ovlivněno ovládání hlavic na primárním hubu.
+    """
+    raw_extra_hosts = config.get("extra_hub_hosts") or []
+    primary_host = str(config.get("hub_host") or "").strip().lower()
+    seen_hosts = {primary_host} if primary_host else set()
+    extra_hosts: List[str] = []
+    for raw_host in raw_extra_hosts:
+        host = str(raw_host or "").strip()
+        if not host:
+            continue
+        host_key = host.lower()
+        if host_key in seen_hosts:
+            continue
+        seen_hosts.add(host_key)
+        extra_hosts.append(host)
+
+    if not extra_hosts:
+        return [], []
+
+    try:
+        Discover, Credentials = _import_kasa()
+        credentials = Credentials(config["username"], config["password"])
+    except Exception as exc:
+        err_msg = f"import/credentials: {exc}"
+        print(f"[kasa][warn] Nepodařilo se načíst zařízení z dalších hubů: {exc}")
+        return [], [err_msg]
+
+    timeout = config.get("timeout", DEFAULT_TIMEOUT)
+    allowed_devices = config.get("devices") or ()
+    overview_lists: List[List[Dict[str, Any]]] = []
+    errors: List[str] = []
+
+    for extra_host in extra_hosts:
+        extra_hub = None
+        try:
+            extra_hub = await Discover.discover_single(
+                extra_host,
+                credentials=credentials,
+                timeout=timeout,
+                discovery_timeout=timeout,
+            )
+            if extra_hub is None:
+                raise ConnectionError(f"Brána na adrese {extra_host} neodpověděla.")
+            await extra_hub.update()
+            overview_lists.append(
+                _collect_hub_devices_overview(extra_hub, allowed_devices=allowed_devices)
+            )
+        except Exception as exc:
+            err_msg = f"{extra_host}: {exc}"
+            print(f"[kasa][warn] Nepodařilo se načíst zařízení z dalšího hubu {extra_host}: {exc}")
+            errors.append(err_msg)
+        finally:
+            if extra_hub is not None:
+                try:
+                    await extra_hub.disconnect()
+                except Exception:
+                    pass
+
+    return _merge_devices_overview(overview_lists), errors
 
 
 async def _connect_hub(config: Dict[str, Any]) -> Any:
@@ -1114,26 +1276,36 @@ async def apply_zone_profile(
             except Exception:
                 pass
 
-        devices_overview = _collect_hub_devices_overview(hub, config.get("devices") or ())
-        return {
-            "hub_alias": getattr(hub, "alias", None) or config.get("hub_host") or "KH100",
-            "zone": zone,
-            "total": len(thermostats),
-            "updated": updated,
-            "skipped": skipped,
-            "failed": failed,
-            "all_ok": len(failed) == 0,
-            "devices_overview": devices_overview,
-        }
+        primary_overview = _collect_hub_devices_overview(hub, config.get("devices") or ())
+        hub_alias = getattr(hub, "alias", None) or config.get("hub_host") or "KH100"
+        total = len(thermostats)
     finally:
         try:
             await hub.disconnect()
         except Exception:
             pass
 
+    extra_overview: List[Dict[str, Any]] = []
+    try:
+        extra_overview, _extra_errors = await _collect_extra_hubs_devices_overview(config)
+    except Exception as exc:
+        print(f"[kasa][warn] Nepodařilo se načíst zařízení z dalších hubů: {exc}")
+
+    devices_overview = _merge_devices_overview([primary_overview, extra_overview])
+    return {
+        "hub_alias": hub_alias,
+        "zone": zone,
+        "total": total,
+        "updated": updated,
+        "skipped": skipped,
+        "failed": failed,
+        "all_ok": len(failed) == 0,
+        "devices_overview": devices_overview,
+    }
+
 
 async def read_thermostats_status(config: Dict[str, Any]) -> Dict[str, Any]:
-    """Načte aktuální stav brány KH100 a všech připojených hlavic KE100."""
+    """Načte aktuální stav brány KH100, připojených hlavic KE100 a teploměrů z hubů."""
     hub = await _connect_hub(config)
     try:
         items: List[Dict[str, Any]] = []
@@ -1164,33 +1336,53 @@ async def read_thermostats_status(config: Dict[str, Any]) -> Dict[str, Any]:
                     "matched_by_filter": _child_matches_filter(child, config["devices"]),
                 }
             )
-        return {
-            "hub_alias": getattr(hub, "alias", None),
-            "hub_host": getattr(hub, "host", None),
-            "hub_model": getattr(hub, "model", None),
-            "thermostats": items,
-        }
+        hub_alias = getattr(hub, "alias", None)
+        hub_host = getattr(hub, "host", None)
+        hub_model = getattr(hub, "model", None)
+        primary_overview = _collect_hub_devices_overview(hub, config.get("devices") or ())
     finally:
         try:
             await hub.disconnect()
         except Exception:
             pass
+
+    extra_overview: List[Dict[str, Any]] = []
+    try:
+        extra_overview, _extra_errors = await _collect_extra_hubs_devices_overview(config)
+    except Exception as exc:
+        print(f"[kasa][warn] Nepodařilo se načíst zařízení z dalších hubů: {exc}")
+
+    devices_overview = _merge_devices_overview([primary_overview, extra_overview])
+    thermometers = [item for item in devices_overview if item.get("kind") == "thermometer"]
+    return {
+        "hub_alias": hub_alias,
+        "hub_host": hub_host,
+        "hub_model": hub_model,
+        "thermostats": items,
+        "thermometers": thermometers,
+        "devices_overview": devices_overview,
+    }
 
 
 async def check_hub_connection(config: Dict[str, Any]) -> Dict[str, Any]:
     """Ověří připojení ke Kasa bráně KH100 a vrátí její základní identifikaci a přehled zařízení."""
     hub = await _connect_hub(config)
     try:
-        return {
-            "hub_alias": getattr(hub, "alias", None) or config.get("hub_host") or "KH100",
-            "hub_host": getattr(hub, "host", None) or config.get("hub_host"),
-            "devices_overview": _collect_hub_devices_overview(hub, config.get("devices") or ()),
-        }
+        hub_alias = getattr(hub, "alias", None) or config.get("hub_host") or "KH100"
+        hub_host = getattr(hub, "host", None) or config.get("hub_host")
+        primary_overview = _collect_hub_devices_overview(hub, config.get("devices") or ())
     finally:
         try:
             await hub.disconnect()
         except Exception:
             pass
+
+    extra_overview, _extra_errors = await _collect_extra_hubs_devices_overview(config)
+    return {
+        "hub_alias": hub_alias,
+        "hub_host": hub_host,
+        "devices_overview": _merge_devices_overview([primary_overview, extra_overview]),
+    }
 
 
 class KasaThermostatController:
@@ -1442,7 +1634,15 @@ class KasaThermostatController:
             self._resolved_config_path = resolved
             self._config_missing_logged = False
             hub_info = config["hub_host"] or "auto-discovery"
-            print(f"[kasa] Konfigurace načtena z {resolved} (brána: {hub_info})")
+            extra_hosts = config.get("extra_hub_hosts") or []
+            if extra_hosts:
+                extra_info = ", ".join(extra_hosts)
+                print(
+                    f"[kasa] Konfigurace načtena z {resolved} "
+                    f"(brána: {hub_info}, další huby: {extra_info})"
+                )
+            else:
+                print(f"[kasa] Konfigurace načtena z {resolved} (brána: {hub_info})")
             return True
         except Exception as exc:
             self._config = None
@@ -1750,7 +1950,7 @@ def _cli_main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--status",
         action="store_true",
-        help="Vypíše nalezenou bránu KH100 a stav všech hlavic KE100.",
+        help="Vypíše nalezenou bránu KH100, stav hlavic KE100 a případných teploměrů.",
     )
     parser.add_argument(
         "--set",

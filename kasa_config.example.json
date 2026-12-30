@@ -1,5 +1,6 @@
 {
   "hub_host": "192.168.1.50",
+  "extra_hub_hosts": [],
   "username": "vas_email@example.com",
   "password": "vase_kasa_heslo",
   "devices": [],

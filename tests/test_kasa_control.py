@@ -162,6 +162,7 @@ class TestKasaConfig(unittest.TestCase):
             cfg, resolved = KasaControl.load_kasa_config(config_path=cfg_path)
             self.assertEqual(resolved, cfg_path)
             self.assertEqual(cfg["hub_host"], "192.168.1.55")
+            self.assertEqual(cfg["extra_hub_hosts"], [])
             self.assertEqual(cfg["username"], "user@example.com")
             self.assertEqual(cfg["password"], "secret-password")
             self.assertEqual(cfg["devices"], ["Termostat u Kuby"])
@@ -177,8 +178,81 @@ class TestKasaConfig(unittest.TestCase):
                 cfg, resolved = KasaControl.load_kasa_config()
                 self.assertEqual(resolved, cfg_path)
                 self.assertIsNone(cfg["hub_host"])
+                self.assertEqual(cfg["extra_hub_hosts"], [])
                 self.assertEqual(cfg["devices"], [])
                 self.assertEqual(cfg["timeout"], KasaControl.DEFAULT_TIMEOUT)
+
+    def test_load_config_extra_hub_hosts_variants_and_dedup(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1) Seznam extra_hub_hosts včetně duplicit, mezer a kolize s hub_host
+            cfg_list = os.path.join(tmpdir, "list.json")
+            with open(cfg_list, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "hub_host": "192.168.1.50",
+                        "extra_hub_hosts": [
+                            " 192.168.1.51 ",
+                            "192.168.1.50",
+                            "",
+                            "192.168.1.51",
+                            "192.168.1.52",
+                        ],
+                        "username": "u@e.cz",
+                        "password": "pw",
+                    },
+                    fh,
+                )
+            cfg, _ = KasaControl.load_kasa_config(config_path=cfg_list)
+            self.assertEqual(cfg["hub_host"], "192.168.1.50")
+            self.assertEqual(cfg["extra_hub_hosts"], ["192.168.1.51", "192.168.1.52"])
+
+            # 2) Jediný řetězec extra_hub_hosts
+            cfg_str = os.path.join(tmpdir, "str.json")
+            with open(cfg_str, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "hub_host": "192.168.1.50",
+                        "extra_hub_hosts": " 192.168.1.51 ",
+                        "username": "u@e.cz",
+                        "password": "pw",
+                    },
+                    fh,
+                )
+            cfg, _ = KasaControl.load_kasa_config(config_path=cfg_str)
+            self.assertEqual(cfg["hub_host"], "192.168.1.50")
+            self.assertEqual(cfg["extra_hub_hosts"], ["192.168.1.51"])
+
+            # 3) hub_hosts fallback když hub_host chybí
+            cfg_hosts = os.path.join(tmpdir, "hosts.json")
+            with open(cfg_hosts, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "hub_hosts": ["192.168.1.50", "192.168.1.51", "192.168.1.50"],
+                        "username": "u@e.cz",
+                        "password": "pw",
+                    },
+                    fh,
+                )
+            cfg, _ = KasaControl.load_kasa_config(config_path=cfg_hosts)
+            self.assertEqual(cfg["hub_host"], "192.168.1.50")
+            self.assertEqual(cfg["extra_hub_hosts"], ["192.168.1.51"])
+
+    def test_load_config_invalid_extra_hub_hosts_raises(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for idx, payload in enumerate(
+                [
+                    {"username": "u@e.cz", "password": "pw", "extra_hub_hosts": 123},
+                    {"username": "u@e.cz", "password": "pw", "extra_hub_hosts": True},
+                    {"username": "u@e.cz", "password": "pw", "extra_hub_hosts": {"host": "1.2.3.4"}},
+                    {"username": "u@e.cz", "password": "pw", "extra_hub_hosts": ["192.168.1.51", 42]},
+                    {"username": "u@e.cz", "password": "pw", "hub_hosts": "192.168.1.50"},
+                ]
+            ):
+                cfg_path = os.path.join(tmpdir, f"invalid_{idx}.json")
+                with open(cfg_path, "w", encoding="utf-8") as fh:
+                    json.dump(payload, fh)
+                with self.assertRaises(ValueError):
+                    KasaControl.load_kasa_config(config_path=cfg_path)
 
     def test_missing_credentials_raises(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1039,6 +1113,206 @@ class TestKasaDevicesOverview(unittest.TestCase):
 
                 res = asyncio.run(KasaControl.apply_zone_profile(config, KasaControl.ZONE_MIDDLE))
                 self.assertEqual(len(res["devices_overview"]), 3)
+
+
+class TestKasaMultiHub(unittest.TestCase):
+    def _make_multihub_config(self, tmpdir, extra_hub_hosts=None):
+        extra = ["192.168.1.51"] if extra_hub_hosts is None else extra_hub_hosts
+        cfg_path = os.path.join(tmpdir, "kasa_config.json")
+        payload = {
+            "hub_host": "192.168.1.50",
+            "extra_hub_hosts": extra,
+            "username": "user@example.com",
+            "password": "secret",
+            "timeout": 8,
+        }
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        config, _ = KasaControl.load_kasa_config(config_path=cfg_path)
+        return cfg_path, config
+
+    def test_multihub_check_apply_controller_merge_sort_and_disconnect(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path, config = self._make_multihub_config(tmpdir)
+            heads = [
+                FakeKE100("Termostat ložnice", "ID_LOZ", target_temp=20.0, current_temp=19.4),
+                FakeKE100("Termostat u Kuby", "ID_KUBA", target_temp=16.0, current_temp=18.2),
+            ]
+            thermometers = [
+                FakeThermometer("Teploměr obývák", "ID_T315", current_temp=23.1, humidity=45.0, model="T315"),
+                FakeThermometer("Teploměr chodba", "ID_T310", current_temp=21.0, humidity=52.0, model="T310"),
+            ]
+
+            created_hubs = []
+            seen_calls = []
+
+            def hub_factory(host, creds):
+                seen_calls.append((host, creds.username, creds.password))
+                if host == "192.168.1.50":
+                    hub = FakeKH100Hub(host, heads, alias="Kasa KH100")
+                elif host == "192.168.1.51":
+                    hub = FakeKH100Hub(host, thermometers, alias="Tapo H100")
+                else:
+                    raise AssertionError(f"Unexpected hub host: {host}")
+                created_hubs.append(hub)
+                return hub
+
+            fake_kasa = make_fake_kasa_module(hub_factory)
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                # 1) check_hub_connection() sloučí oba huby a správně je seřadí i odpojí
+                chk = asyncio.run(KasaControl.check_hub_connection(config))
+                self.assertEqual(chk["hub_host"], "192.168.1.50")
+                overview = chk["devices_overview"]
+                self.assertEqual(
+                    [item["alias"] for item in overview],
+                    ["Termostat u Kuby", "Termostat ložnice", "Teploměr chodba", "Teploměr obývák"],
+                )
+                self.assertEqual(
+                    [item["kind"] for item in overview],
+                    ["thermostat", "thermostat", "thermometer", "thermometer"],
+                )
+                self.assertEqual(overview[2]["current_temperature"], 21.0)
+                self.assertEqual(overview[2]["humidity"], 52.0)
+                self.assertEqual(overview[3]["current_temperature"], 23.1)
+                self.assertEqual(overview[3]["humidity"], 45.0)
+                self.assertEqual(len(created_hubs), 2)
+                self.assertTrue(all(h.disconnected for h in created_hubs))
+                self.assertEqual(
+                    seen_calls,
+                    [
+                        ("192.168.1.50", "user@example.com", "secret"),
+                        ("192.168.1.51", "user@example.com", "secret"),
+                    ],
+                )
+
+                # 2) apply_zone_profile() nastaví hlavice na primárním hubu a vrátí sloučený přehled
+                created_hubs.clear()
+                res = asyncio.run(KasaControl.apply_zone_profile(config, KasaControl.ZONE_MIDDLE))
+                self.assertTrue(res["all_ok"])
+                self.assertEqual(heads[0].target_feature.value, 20)
+                self.assertEqual(heads[1].target_feature.value, 16)
+                self.assertEqual(
+                    [item["alias"] for item in res["devices_overview"]],
+                    ["Termostat u Kuby", "Termostat ložnice", "Teploměr chodba", "Teploměr obývák"],
+                )
+                self.assertEqual(len(created_hubs), 2)
+                self.assertTrue(all(h.disconnected for h in created_hubs))
+
+                # 3) KasaThermostatController._check_hub_connection_once() a _run_apply_once()
+                created_hubs.clear()
+                ctrl = KasaControl.KasaThermostatController(config_path=cfg_path, start_worker=False)
+                self.assertTrue(ctrl._check_hub_connection_once())
+                self.assertIs(ctrl.hub_connected, True)
+                items, updated_at = ctrl.get_devices_overview()
+                self.assertIsNotNone(updated_at)
+                self.assertEqual(
+                    [item["alias"] for item in items],
+                    ["Termostat u Kuby", "Termostat ložnice", "Teploměr chodba", "Teploměr obývák"],
+                )
+                self.assertTrue(all(h.disconnected for h in created_hubs))
+
+                created_hubs.clear()
+                self.assertTrue(ctrl._run_apply_once(KasaControl.ZONE_HIGH_MIDDLE))
+                self.assertEqual(heads[0].target_feature.value, 21)
+                self.assertEqual(heads[1].target_feature.value, 20)
+                items_after, _ = ctrl.get_devices_overview()
+                self.assertEqual(len(items_after), 4)
+                self.assertTrue(all(h.disconnected for h in created_hubs))
+
+    def test_extra_hub_failure_isolated_for_apply_and_check(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path, config = self._make_multihub_config(tmpdir)
+            heads = [
+                FakeKE100("Termostat ložnice", "ID_LOZ", target_temp=20.0, current_temp=19.4),
+                FakeKE100("Termostat u Kuby", "ID_KUBA", target_temp=16.0, current_temp=18.2),
+            ]
+            primary_hubs = []
+
+            def hub_factory(host, creds):
+                if host == "192.168.1.50":
+                    hub = FakeKH100Hub(host, heads, alias="Kasa KH100")
+                    primary_hubs.append(hub)
+                    return hub
+                if host == "192.168.1.51":
+                    raise ConnectionError("Druhý hub Tapo H100 neodpovídá")
+                raise AssertionError(f"Unexpected hub host: {host}")
+
+            fake_kasa = make_fake_kasa_module(hub_factory)
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                # apply_zone_profile musí stále uspět (all_ok=True) a nastavit primární hlavice
+                res = asyncio.run(KasaControl.apply_zone_profile(config, KasaControl.ZONE_HIGH_MIDDLE))
+                self.assertTrue(res["all_ok"])
+                self.assertEqual(heads[0].target_feature.value, 21)
+                self.assertEqual(heads[1].target_feature.value, 20)
+                self.assertEqual(
+                    [item["alias"] for item in res["devices_overview"]],
+                    ["Termostat u Kuby", "Termostat ložnice"],
+                )
+
+                # check_hub_connection i controller musí zůstat hub_connected=True s primárními zařízeními
+                chk = asyncio.run(KasaControl.check_hub_connection(config))
+                self.assertEqual(
+                    [item["alias"] for item in chk["devices_overview"]],
+                    ["Termostat u Kuby", "Termostat ložnice"],
+                )
+
+                ctrl = KasaControl.KasaThermostatController(config_path=cfg_path, start_worker=False)
+                self.assertTrue(ctrl._check_hub_connection_once())
+                self.assertIs(ctrl.hub_connected, True)
+                self.assertIsNone(ctrl.hub_error)
+                items, _ = ctrl.get_devices_overview()
+                self.assertEqual(
+                    [item["alias"] for item in items],
+                    ["Termostat u Kuby", "Termostat ložnice"],
+                )
+                self.assertTrue(all(h.disconnected for h in primary_hubs))
+
+    def test_read_thermostats_status_includes_extra_hub_thermometers(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _, config = self._make_multihub_config(tmpdir)
+            heads = [
+                FakeKE100("Termostat ložnice", "ID_LOZ", target_temp=20.0, current_temp=19.4),
+                FakeKE100("Termostat u Kuby", "ID_KUBA", target_temp=16.0, current_temp=18.2),
+            ]
+            thermometers = [
+                FakeThermometer("Teploměr obývák", "ID_T315", current_temp=23.1, humidity=45.0, model="T315"),
+                FakeThermometer("Teploměr chodba", "ID_T310", current_temp=21.0, humidity=52.0, model="T310"),
+            ]
+            created_hubs = []
+
+            def hub_factory(host, creds):
+                if host == "192.168.1.50":
+                    hub = FakeKH100Hub(host, heads, alias="Kasa KH100")
+                elif host == "192.168.1.51":
+                    hub = FakeKH100Hub(host, thermometers, alias="Tapo H100")
+                else:
+                    raise AssertionError(f"Unexpected hub host: {host}")
+                created_hubs.append(hub)
+                return hub
+
+            fake_kasa = make_fake_kasa_module(hub_factory)
+            with mock.patch.dict(sys.modules, {"kasa": fake_kasa}):
+                status = asyncio.run(KasaControl.read_thermostats_status(config))
+
+            self.assertEqual(status["hub_host"], "192.168.1.50")
+            self.assertEqual(
+                [item["alias"] for item in status["thermostats"]],
+                ["Termostat ložnice", "Termostat u Kuby"],
+            )
+            self.assertEqual(
+                [item["alias"] for item in status["thermometers"]],
+                ["Teploměr chodba", "Teploměr obývák"],
+            )
+            self.assertEqual(status["thermometers"][0]["current_temperature"], 21.0)
+            self.assertEqual(status["thermometers"][0]["humidity"], 52.0)
+            self.assertEqual(status["thermometers"][1]["current_temperature"], 23.1)
+            self.assertEqual(status["thermometers"][1]["humidity"], 45.0)
+            self.assertEqual(
+                [item["alias"] for item in status["devices_overview"]],
+                ["Termostat u Kuby", "Termostat ložnice", "Teploměr chodba", "Teploměr obývák"],
+            )
+            self.assertEqual(len(created_hubs), 2)
+            self.assertTrue(all(h.disconnected for h in created_hubs))
 
 
 if __name__ == "__main__":
