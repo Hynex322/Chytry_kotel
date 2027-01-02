@@ -1,5 +1,6 @@
 
 
+import os
 import time
 
 
@@ -64,6 +65,28 @@ class TemperatureSensor:
         print('Note:', self.note)
         print('Working:', self.is_working())
         print('Temp:', f'{temp} °C' if temp is not None else 'N/A')
+
+
+def find_secondary_w1_sensor(exclude_serial=None, base_path="/sys/bus/w1/devices"):
+    """Najde sériové číslo druhého připojeného 1-Wire čidla DS18B20 (28-*) kromě hlavního."""
+    if not os.path.isdir(base_path):
+        return None
+
+    excluded = str(exclude_serial).strip().lower() if exclude_serial else None
+    try:
+        entries = sorted(os.listdir(base_path))
+    except OSError:
+        return None
+
+    for serial in entries:
+        if not serial.startswith("28-"):
+            continue
+        if excluded and serial.strip().lower() == excluded:
+            continue
+        full_path = os.path.join(base_path, serial)
+        if os.path.isdir(full_path):
+            return serial
+    return None
 
 
 # 28-00000a10a10f

@@ -165,7 +165,7 @@ def _build_mock_devices_overview():
     ]
 
 
-def configure_preview_server(tmpdir: str, temperature: float = 68.5) -> None:
+def configure_preview_server(tmpdir: str, temperature: float = 68.5, return_sensor: bool = True) -> None:
     """Nastaví sdílený stav Flask serveru na realistická ukázková data."""
     kasa_settings_path = os.path.join(tmpdir, "kasa_settings.json")
     servo_settings_path = os.path.join(tmpdir, "servo_settings.json")
@@ -175,6 +175,22 @@ def configure_preview_server(tmpdir: str, temperature: float = 68.5) -> None:
 
     Server.sensor = MockTemperatureSensor(temperature)
     Server.server_history = [42.0, 48.5, 55.0, 61.2, 66.0, 69.5, 71.0, 70.2, 69.0, round(temperature, 1)]
+    if return_sensor:
+        Server.server_return_sensor = MockTemperatureSensor(51.4)
+        Server.server_return_history = [32.0, 35.5, 39.0, 43.2, 46.8, 49.5, 51.0, 51.8, 51.6, 51.4]
+        Server.server_return_temp_state = {
+            "serial": "28-00000mockret",
+            "temperature": 51.4,
+            "connected": True,
+        }
+    else:
+        Server.server_return_sensor = None
+        Server.server_return_history = []
+        Server.server_return_temp_state = {
+            "serial": None,
+            "temperature": None,
+            "connected": False,
+        }
     Server.server_maxTemp = SimpleNamespace(value=max(71.0, round(temperature, 1)))
     Server.server_averageTemp = SimpleNamespace(value=62.1)
     Server.server_temp_warn = 85
@@ -230,10 +246,19 @@ def main() -> None:
         default=68.5,
         help="Ukázková aktuální teplota kotle v °C (výchozí: 68.5).",
     )
+    parser.add_argument(
+        "--no-return-sensor",
+        action="store_true",
+        help="Spustí náhled bez simulovaného druhého čidla (zpátečka).",
+    )
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="kotel_preview_") as tmpdir:
-        configure_preview_server(tmpdir, temperature=args.temp)
+        configure_preview_server(
+            tmpdir,
+            temperature=args.temp,
+            return_sensor=not args.no_return_sensor,
+        )
         url = f"http://127.0.0.1:{args.port}"
         print(f"[preview] Lokální náhled kotle běží na {url}")
         print("[preview] Ukončení: Ctrl+C")

@@ -36,7 +36,7 @@ from ServoControl import (
     ServoDoorController,
     load_servo_settings,
 )
-from Temperature import TemperatureSensor
+from Temperature import TemperatureSensor, find_secondary_w1_sensor
 
 # config
 check_delay = 30  # delay between temp checks
@@ -71,6 +71,7 @@ KASA_CONFIG_PATH = None    # None = automatické hledání (/etc/kotel/kasa_conf
 KASA_SETTINGS_PATH = None  # None = kasa_settings.json (uložené teplotní prahy a přepínače hlavic z webu)
 
 main_tmp_sensor = '28-00000a10a10f'
+return_tmp_sensor = None  # None = automatická detekce druhého 1-Wire čidla (zpátečka / přívod)
 
 # gpio bcm config
 siren_pin = 22
@@ -96,6 +97,7 @@ remote_key = 'secret_key'
 
 # runtime state (inicializováno až v init_system pod __main__)
 tmp_sensor = None
+tmp_sensor_return = None
 sirena = None
 yellowLed = None
 siren_ontime = 0
@@ -114,6 +116,8 @@ manager = None
 maxTemp = None
 averageTemp = None
 history = None
+return_history = None
+return_temp_state = None
 sos_omezeni_counter = False
 _stop_event = threading.Event()
 
@@ -157,10 +161,51 @@ def _run_power_action(action):
             continue
 
 
+def _resolve_return_sensor(base_path="/sys/bus/w1/devices"):
+    """Vrátí objekt druhého čidla (zpátečka) podle pevného sériového čísla nebo auto-detekce."""
+    serial = return_tmp_sensor or find_secondary_w1_sensor(
+        exclude_serial=main_tmp_sensor,
+        base_path=base_path,
+    )
+    if not serial:
+        return None
+    return TemperatureSensor(serial, "Druhé čidlo teploty (zpátečka)", base_path=base_path)
+
+
+def read_return_temperature(base_path="/sys/bus/w1/devices"):
+    """Načte teplotu druhého 1-Wire čidla (s automatickou detekcí za běhu) a aktualizuje sdílený stav."""
+    global tmp_sensor_return
+
+    if tmp_sensor_return is None:
+        tmp_sensor_return = _resolve_return_sensor(base_path=base_path)
+        if tmp_sensor_return is not None:
+            print(f"[sensor] Detekováno druhé 1-Wire čidlo: {tmp_sensor_return.serial}")
+
+    temp_val = None
+    if tmp_sensor_return is not None:
+        temp_val = tmp_sensor_return.get_temperature(retries=2)
+        if temp_val is None and return_tmp_sensor is None:
+            # Ověříme, zda čidlo stále existuje na 1-Wire sběrnici
+            if _resolve_return_sensor(base_path=base_path) is None:
+                print(f"[sensor] Druhé čidlo {tmp_sensor_return.serial} bylo odpojeno.")
+                tmp_sensor_return = None
+
+    rounded = round(float(temp_val), 1) if temp_val is not None else None
+    if return_temp_state is not None:
+        try:
+            return_temp_state["serial"] = tmp_sensor_return.serial if tmp_sensor_return is not None else None
+            return_temp_state["temperature"] = rounded
+            return_temp_state["connected"] = rounded is not None
+        except Exception:
+            pass
+
+    return temp_val
+
+
 def init_shared_state():
     """Inicializuje sdílený stav a objekty bez otevření GPIO a bez spuštění vláken."""
-    global tmp_sensor, kasa_controller, kasa_state, servo_controller, servo_state, sound_state
-    global manager, maxTemp, averageTemp, history
+    global tmp_sensor, tmp_sensor_return, kasa_controller, kasa_state, servo_controller, servo_state, sound_state
+    global manager, maxTemp, averageTemp, history, return_history, return_temp_state
     global alarm_active, _suppress_prikladani_on_release
 
     alarm_active = False
@@ -183,6 +228,9 @@ def init_shared_state():
     )
 
     tmp_sensor = TemperatureSensor(main_tmp_sensor, "Hlavní čidlo teploty")
+    tmp_sensor_return = _resolve_return_sensor()
+    if tmp_sensor_return is not None:
+        print(f"[sensor] Detekováno druhé 1-Wire čidlo: {tmp_sensor_return.serial}")
     kasa_controller = KasaThermostatController(
         config_path=KASA_CONFIG_PATH,
         low_temp_threshold=saved_settings["low_temp_threshold"],
@@ -213,6 +261,12 @@ def init_shared_state():
     maxTemp = manager.Value('d', 0)  # 'd' znamená double (desetinné číslo)
     averageTemp = manager.Value('d', 0)
     history = manager.list()
+    return_history = manager.list()
+    return_temp_state = manager.dict({
+        "serial": tmp_sensor_return.serial if tmp_sensor_return is not None else None,
+        "temperature": None,
+        "connected": False,
+    })
     hub_status = kasa_controller.get_hub_status()
     kasa_state = manager.dict({
         "enabled": True,
@@ -496,6 +550,8 @@ def cleanup_system():
         kasa_state = None
         servo_state = None
         sound_state = None
+        return_history = None
+        return_temp_state = None
 
     if hasattr(GPIO, "cleanup"):
         try:
@@ -741,6 +797,7 @@ def main():
    
     while not _stop_event.is_set():
         temperature = tmp_sensor.get_temperature()
+        return_temperature = read_return_temperature()
         #print("[teplota]", temperature)
         schedule.run_pending()  # Zkontroluje, zda je čas na spuštění úlohy
 
@@ -819,6 +876,12 @@ def main():
             history.append(round(temperature, 1))  # Přidáme novou hodnotu
             if len(history) > 10:
                 history.pop(0)  # Omezíme délku na 10 prvků
+            if return_history is not None:
+                return_history.append(
+                    round(float(return_temperature), 1) if return_temperature is not None else None
+                )
+                while len(return_history) > 10:
+                    return_history.pop(0)
             odpocet = 0
 
         print("History:", list(history))  # Výpis historie
@@ -866,6 +929,9 @@ if __name__ == '__main__':
             servo_state=servo_state,
             servo_settings_path=SERVO_SETTINGS_PATH,
             sound_state=sound_state,
+            return_sensor=tmp_sensor_return,
+            return_history=return_history,
+            return_temp_state=return_temp_state,
         )
         # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
 

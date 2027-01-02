@@ -85,15 +85,50 @@
                 background-color: #0099CC;
                 transition-duration: 250ms;
             }
-            .graph {
+            .graph-card {
                 border-radius: 10px;
                 background-color: #4a4a4a;
                 border: 2px solid #222;
-                height: 265px;
                 width: 100%;
                 max-width: 920px;
                 margin: 12px auto 0;
-                padding: 14px 16px 10px;
+                padding: 12px 16px 10px;
+            }
+            .graph-legend {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: center;
+                gap: 8px 18px;
+                margin-bottom: 10px;
+                font-size: 13px;
+                color: #e6e6e6;
+            }
+            .graph-legend.hidden {
+                display: none;
+            }
+            .graph-legend-item {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .graph-legend-dot {
+                width: 10px;
+                height: 10px;
+                border-radius: 3px;
+                display: inline-block;
+            }
+            .graph-legend-dot.dot-return {
+                background-color: rgba(56, 189, 248, 0.25);
+                border: 2px solid #38bdf8;
+            }
+            .graph-legend-delta {
+                font-weight: bold;
+                color: #d8f3ff;
+            }
+            .graph {
+                height: 260px;
+                width: 100%;
                 display: flex;
                 flex-direction: row;
                 justify-content: center;
@@ -120,6 +155,8 @@
                 display: flex;
                 align-items: flex-end;
                 justify-content: center;
+                gap: 3px;
+                padding-top: 14px;
                 margin-bottom: 4px;
                 min-height: 0;
             }
@@ -131,12 +168,51 @@
                 transition-duration: 250ms;
                 min-height: 4px !important;
             }
+            .column.has-return .in,
+            .column .in-return {
+                flex: 1 1 0;
+                width: 0;
+                min-width: 0;
+                max-width: 28px;
+                border: none;
+                border-radius: 4px;
+                min-height: 4px !important;
+            }
+            .column .in-return {
+                position: relative;
+                background-color: #0099CC;
+                box-shadow: inset 0 0 0 2.5px #38bdf8;
+                transition-duration: 250ms;
+            }
+            .column .in-return:hover {
+                filter: brightness(1.12);
+            }
+            .col-delta-label {
+                position: absolute;
+                bottom: calc(100% + 3px);
+                left: 50%;
+                transform: translateX(-50%);
+                font-size: 10px;
+                font-weight: 600;
+                color: #d8f3ff;
+                line-height: 1;
+                white-space: nowrap;
+                pointer-events: none;
+                text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+                z-index: 2;
+            }
             .col-label {
                 flex: 0 0 auto;
                 width: 100%;
                 text-align: center;
                 line-height: 1.2;
                 min-height: 1.2em;
+            }
+            .col-label-return {
+                font-size: 11px;
+                color: #7dd3fc;
+                line-height: 1.15;
+                margin-top: 2px;
             }
             .column .in:hover {
                 filter: brightness(1.12);
@@ -756,11 +832,29 @@
                 font-weight: bold;
             }
 
+            .top-header {
+                display: grid;
+                grid-template-columns: 1fr auto 1fr;
+                align-items: center;
+                gap: 8px;
+                margin-bottom: 10px;
+            }
+            .top-header-left {
+                display: flex;
+                justify-content: flex-start;
+                min-width: 0;
+            }
+            .top-header h1 {
+                margin: 0;
+                text-align: center;
+            }
+            .top-header-right {
+                display: flex;
+                justify-content: flex-end;
+                min-width: 0;
+            }
+
             .kasa-hub-indicator {
-                position: fixed;
-                top: 12px;
-                left: 12px;
-                z-index: 90;
                 display: inline-flex;
                 align-items: center;
                 gap: 6px;
@@ -826,10 +920,6 @@
             }
 
             .decline-mute-btn {
-                position: fixed;
-                top: 12px;
-                right: 12px;
-                z-index: 90;
                 display: inline-flex;
                 align-items: center;
                 gap: 6px;
@@ -892,10 +982,13 @@
             }
 
             @media (max-width: 600px) {
-                .kasa-hub-indicator {
-                    top: 8px;
-                    left: 8px;
-                    max-width: calc(100vw - 144px);
+                .top-header {
+                    grid-template-columns: 1fr auto;
+                    row-gap: 6px;
+                }
+                .top-header h1 {
+                    grid-column: 1 / -1;
+                    order: -1;
                 }
                 .kasa-hub-indicator.is-disconnected {
                     font-size: 12px;
@@ -904,8 +997,6 @@
                 .decline-mute-btn,
                 .decline-mute-btn.is-unmuted,
                 .decline-mute-btn.is-muted {
-                    top: 8px;
-                    right: 8px;
                     padding: 4px 9px;
                     font-size: 11px;
                 }
@@ -936,10 +1027,19 @@
                 .button {
                     min-height: 46px;
                 }
+                .graph-card {
+                    padding: 10px 6px 8px;
+                }
                 .graph {
                     height: 220px;
-                    padding: 12px 6px 8px;
                     gap: 4px;
+                }
+                .col-label-return {
+                    font-size: 9px;
+                }
+                .col-delta-label {
+                    font-size: 8px;
+                    bottom: calc(100% + 2px);
                 }
                 .column {
                     font-size: 10px;
@@ -984,47 +1084,53 @@
         </style>
     </head>
     <body onload="start_listening()">
-        {% if kasa_hub_connected is true %}
-        <div
-            id="kasa-hub-indicator"
-            class="kasa-hub-indicator is-connected"
-            role="status"
-            title="Řízení hlavic je připojeno ke Kasa hubu.">
-            <span class="kasa-hub-dot" aria-hidden="true"></span>
-            <span id="kasa-hub-text">Kasa Hub</span>
-        </div>
-        {% elif kasa_hub_connected is false %}
-        <div
-            id="kasa-hub-indicator"
-            class="kasa-hub-indicator is-disconnected"
-            role="alert"
-            title="{{ 'Chyba připojení ke Kasa hubu: ' ~ kasa_hub_error if kasa_hub_error else 'Řízení hlavic není připojeno ke Kasa hubu.' }}">
-            <span class="kasa-hub-dot" aria-hidden="true"></span>
-            <span id="kasa-hub-text">⚠ CHYBA: Kasa Hub nepřipojen</span>
-        </div>
-        {% else %}
-        <div
-            id="kasa-hub-indicator"
-            class="kasa-hub-indicator is-unknown"
-            role="status"
-            title="Ověřuji připojení ke Kasa hubu…">
-            <span class="kasa-hub-dot" aria-hidden="true"></span>
-            <span id="kasa-hub-text">Kasa Hub…</span>
-        </div>
-        {% endif %}
-        {% set init_decline_enabled = decline_alert_enabled|default(true) %}
-        <button
-            type="button"
-            id="decline-mute-btn"
-            class="decline-mute-btn {{ 'is-unmuted' if init_decline_enabled else 'is-muted' }}"
-            aria-pressed="{{ 'false' if init_decline_enabled else 'true' }}"
-            title="{{ 'Pípání při poklesu teploty je zapnuto. Kliknutím ztlumíte (alarm přehřátí a SOS zůstanou aktivní).' if init_decline_enabled else 'Pípání při poklesu teploty je ztlumeno (alarm přehřátí a SOS zůstávají aktivní). Kliknutím znovu zapnete.' }}"
-            onclick="toggleDeclineAlertMute()">
-            <span id="decline-mute-icon" aria-hidden="true">{{ '🔊' if init_decline_enabled else '🔇' }}</span>
-            <span id="decline-mute-text">{{ 'Zvuk poklesu' if init_decline_enabled else 'Ztlumeno' }}</span>
-        </button>
         <div class="main">
-            <h1>Kotel</h1>
+            <div class="top-header">
+                <div class="top-header-left">
+                    {% if kasa_hub_connected is true %}
+                    <div
+                        id="kasa-hub-indicator"
+                        class="kasa-hub-indicator is-connected"
+                        role="status"
+                        title="Řízení hlavic je připojeno ke Kasa hubu.">
+                        <span class="kasa-hub-dot" aria-hidden="true"></span>
+                        <span id="kasa-hub-text">Kasa Hub</span>
+                    </div>
+                    {% elif kasa_hub_connected is false %}
+                    <div
+                        id="kasa-hub-indicator"
+                        class="kasa-hub-indicator is-disconnected"
+                        role="alert"
+                        title="{{ 'Chyba připojení ke Kasa hubu: ' ~ kasa_hub_error if kasa_hub_error else 'Řízení hlavic není připojeno ke Kasa hubu.' }}">
+                        <span class="kasa-hub-dot" aria-hidden="true"></span>
+                        <span id="kasa-hub-text">⚠ CHYBA: Kasa Hub nepřipojen</span>
+                    </div>
+                    {% else %}
+                    <div
+                        id="kasa-hub-indicator"
+                        class="kasa-hub-indicator is-unknown"
+                        role="status"
+                        title="Ověřuji připojení ke Kasa hubu…">
+                        <span class="kasa-hub-dot" aria-hidden="true"></span>
+                        <span id="kasa-hub-text">Kasa Hub…</span>
+                    </div>
+                    {% endif %}
+                </div>
+                <h1>Kotel</h1>
+                <div class="top-header-right">
+                    {% set init_decline_enabled = decline_alert_enabled|default(true) %}
+                    <button
+                        type="button"
+                        id="decline-mute-btn"
+                        class="decline-mute-btn {{ 'is-unmuted' if init_decline_enabled else 'is-muted' }}"
+                        aria-pressed="{{ 'false' if init_decline_enabled else 'true' }}"
+                        title="{{ 'Pípání při poklesu teploty je zapnuto. Kliknutím ztlumíte (alarm přehřátí a SOS zůstanou aktivní).' if init_decline_enabled else 'Pípání při poklesu teploty je ztlumeno (alarm přehřátí a SOS zůstávají aktivní). Kliknutím znovu zapnete.' }}"
+                        onclick="toggleDeclineAlertMute()">
+                        <span id="decline-mute-icon" aria-hidden="true">{{ '🔊' if init_decline_enabled else '🔇' }}</span>
+                        <span id="decline-mute-text">{{ 'Zvuk poklesu' if init_decline_enabled else 'Ztlumeno' }}</span>
+                    </button>
+                </div>
+            </div>
             <div class="stats">
                 <div class="stats-temps">
                     <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
@@ -1366,8 +1472,17 @@
                 </div>
             </div>
 
-            <div id="graph" class="graph">
+            <div class="graph-card">
+                <div id="graph-legend" class="graph-legend {{ '' if return_connected else 'hidden' }}">
+                    <span class="graph-legend-item">
+                        <span class="graph-legend-dot dot-return" aria-hidden="true"></span>
+                        Přívod: <strong id="return-temp-label">{% if return_temp is not none %}{{ '%.1f'|format(return_temp) }} °C{% else %}—{% endif %}</strong>
+                    </span>
+                    <span id="delta-temp-label" class="graph-legend-delta"></span>
+                </div>
+                <div id="graph" class="graph">
 
+                </div>
             </div>
 
             <div class="devices-overview-card" id="devices-overview-card">
@@ -1513,6 +1628,7 @@
             refreshKasaState();
             refreshServoState();
             refreshSoundState();
+            refreshReturnTemp();
         }
 
         function updateDeclineMuteUI(declineEnabled)
@@ -2428,11 +2544,56 @@
         var graph_columns = 0;
         var delka_historie = {{ len }};
         var historie = {{ history|tojson }};
+        var historie_return = {{ return_history|default([])|tojson }};
+        var currentMainTemp = null;
+        var currentReturnTemp = {{ return_temp|default(none)|tojson }};
         var BLUE_LIMIT = 25;
         var DEFAULT_BAR_COLOR = "#0099CC";
         var prvni_spusteni = true;
         console.log(historie);
         console.log(delka_historie);
+
+        function updateReturnLegend()
+        {
+            var legend = document.getElementById("graph-legend");
+            var retLabel = document.getElementById("return-temp-label");
+            var deltaLabel = document.getElementById("delta-temp-label");
+            var hasReturnHist = Array.isArray(historie_return) && historie_return.some(function(v) {
+                return v !== null && v !== undefined && !isNaN(Number(v));
+            });
+            var hasReturnNow = (currentReturnTemp !== null && currentReturnTemp !== undefined && !isNaN(Number(currentReturnTemp)));
+            if (legend) {
+                legend.classList.toggle("hidden", !(hasReturnNow || hasReturnHist));
+            }
+            if (retLabel) {
+                retLabel.textContent = hasReturnNow ? Number(currentReturnTemp).toFixed(1) + " °C" : "—";
+            }
+            if (deltaLabel) {
+                if (hasReturnNow && currentMainTemp !== null && !isNaN(Number(currentMainTemp))) {
+                    var dt = Number(currentMainTemp) - Number(currentReturnTemp);
+                    deltaLabel.textContent = "ΔT " + dt.toFixed(1) + " °C";
+                } else {
+                    deltaLabel.textContent = "";
+                }
+            }
+        }
+
+        function refreshReturnTemp()
+        {
+            fetch("/api/return_temp", { cache: "no-store" })
+                .then(function(resp) { return resp.ok ? resp.json() : null; })
+                .then(function(data) {
+                    if (!data) { return; }
+                    currentReturnTemp = (typeof data.temperature === "number" && isFinite(data.temperature))
+                        ? data.temperature
+                        : null;
+                    if (Array.isArray(data.history)) {
+                        historie_return = data.history;
+                    }
+                    updateReturnLegend();
+                })
+                .catch(function() {});
+        }
 
         function getTemperatureColor(percentage)
         {
@@ -2443,24 +2604,44 @@
             return mixed || DEFAULT_BAR_COLOR;
         }
 
-        function createGraphColumn(tempValue)
+        function createGraphColumn(tempValue, returnTempValue)
         {
             var numTemp = Number(tempValue);
             var pct = numTemp.clamp(0, 100);
             var color = getTemperatureColor(pct);
-            var label = numTemp.toFixed(1) + " °C";
+            var label = numTemp.toFixed(1);
+            var hasReturn = (returnTempValue !== null && returnTempValue !== undefined && !isNaN(Number(returnTempValue)));
+
+            var colClass = hasReturn ? "column has-return" : "column";
+            var returnBarHtml = "";
+            var returnLabelHtml = "";
+            if (hasReturn) {
+                var numRet = Number(returnTempValue);
+                var retPct = numRet.clamp(0, 100);
+                var retColor = getTemperatureColor(retPct);
+                var deltaVal = numTemp - numRet;
+                var deltaText = deltaVal.toFixed(1);
+                returnBarHtml =
+                    "<div class='in-return' style='height: " + retPct + "%; background-color: " + retColor + "'>" +
+                        "<span class='col-delta-label' title='Rozdíl teplot (výstup − přívod): " + deltaVal.toFixed(1) + " °C'>" + deltaText + "</span>" +
+                    "</div>";
+                returnLabelHtml = "<div class='col-label-return'>" + numRet.toFixed(1) + "</div>";
+            }
+
             return createElementFromHTML(
-                "<div class='column'>" +
+                "<div class='" + colClass + "'>" +
                     "<div class='col-bar-wrap'>" +
                         "<div class='in' style='height: " + pct + "%; background-color: " + color + "'></div>" +
+                        returnBarHtml +
                     "</div>" +
-                    "<div class='col-label'>" + label + "</div>" +
+                    "<div class='col-label'>" + label + returnLabelHtml + "</div>" +
                 "</div>"
             );
         }
 
         function update_temperature(temperature)
         {
+            currentMainTemp = temperature;
             update_element('temp-label', temperature);
             var percentage = (temperature).clamp(0, 100);
             var color = getTemperatureColor(percentage);
@@ -2469,7 +2650,8 @@
 
             if(prvni_spusteni){                
                 for (var i = 0; i < historie.length; i++) {
-                    var el = createGraphColumn(historie[i]);
+                    var retVal = (i < historie_return.length) ? historie_return[i] : null;
+                    var el = createGraphColumn(historie[i], retVal);
                     document.getElementById("graph").appendChild(el);
                     iterated += 1;
                     graph_columns += 1;
@@ -2478,7 +2660,7 @@
             }
             if (iterated % 24 == 0 || iterated < 10) // interval načítání novych sloupcu 10 vterin * (%24)/60 = 4 minuty
             {
-                var el = createGraphColumn(temperature);
+                var el = createGraphColumn(temperature, currentReturnTemp);
                 document.getElementById("graph").appendChild(el);
                 graph_columns += 1;
                 if (graph_columns > 10) {
@@ -2486,6 +2668,7 @@
                 }
             }
             iterated += 1;
+            updateReturnLegend();
         }
 
         function update_element(id, html, append=false)

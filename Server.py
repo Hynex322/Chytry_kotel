@@ -51,6 +51,43 @@ server_kasa_settings_path = None
 server_servo_state = None
 server_servo_settings_path = None
 server_sound_state = None
+server_return_sensor = None
+server_return_history = None
+server_return_temp_state = None
+
+
+def _get_return_temp_payload():
+    temp_val = None
+    if server_return_sensor is not None:
+        try:
+            temp_val = server_return_sensor.get_temperature(retries=1)
+        except TypeError:
+            try:
+                temp_val = server_return_sensor.get_temperature()
+            except Exception:
+                temp_val = None
+        except Exception:
+            temp_val = None
+
+    serial = None
+    if server_return_temp_state is not None:
+        try:
+            serial = server_return_temp_state.get("serial")
+            if temp_val is None:
+                temp_val = server_return_temp_state.get("temperature")
+        except Exception:
+            pass
+    if serial is None and server_return_sensor is not None:
+        serial = getattr(server_return_sensor, "serial", None)
+
+    rounded = round(float(temp_val), 1) if temp_val is not None else None
+    hist_list = list(server_return_history) if server_return_history is not None else []
+    return {
+        "serial": serial,
+        "connected": rounded is not None,
+        "temperature": rounded,
+        "history": hist_list,
+    }
 
 
 def _ensure_sound_state():
@@ -193,11 +230,15 @@ def index():
     kasa_payload = _kasa_state_payload()
     servo_payload = _servo_state_payload()
     sound_payload = _sound_state_payload()
+    return_payload = _get_return_temp_payload()
     return render_template(
         'main.html', 
         temp=temp_display,
         len=len(server_history), 
         history=list(server_history),  # Převod sdíleného seznamu na běžný seznam
+        return_temp=return_payload["temperature"],
+        return_connected=return_payload["connected"],
+        return_history=return_payload["history"],
         server_maxTemp=server_maxTemp.value,
         server_averageTemp=server_averageTemp.value,  # Čtení sdílené proměnné
         temp_warn=server_temp_warn,
@@ -510,6 +551,11 @@ def temp():
         return "Error", 503
     return str(round(current_temp, 1))
 
+
+@app.route("/api/return_temp", methods=["GET"])
+def api_return_temp():
+    return jsonify(_get_return_temp_payload())
+
 @app.route("/maxTemp")   
 def maxTemp():
     return str(server_maxTemp.value)
@@ -584,11 +630,15 @@ def run(
     servo_state=None,
     servo_settings_path=None,
     sound_state=None,
+    return_sensor=None,
+    return_history=None,
+    return_temp_state=None,
 ):
     global sensor, server_history, server_maxTemp, server_averageTemp, server_temp_warn
     global server_kasa_state, server_kasa_settings_path
     global server_servo_state, server_servo_settings_path
     global server_sound_state
+    global server_return_sensor, server_return_history, server_return_temp_state
     sensor = tmp_sensor
     server_history = history
     server_maxTemp = max_temp  # Sdílená proměnná
@@ -599,6 +649,9 @@ def run(
     server_servo_state = servo_state
     server_servo_settings_path = servo_settings_path
     server_sound_state = sound_state
+    server_return_sensor = return_sensor
+    server_return_history = return_history
+    server_return_temp_state = return_temp_state
     _ensure_kasa_state()
     _ensure_servo_state()
     _ensure_sound_state()
@@ -618,6 +671,9 @@ def run_async(
     servo_state=None,
     servo_settings_path=None,
     sound_state=None,
+    return_sensor=None,
+    return_history=None,
+    return_temp_state=None,
 ):
     p = multiprocessing.Process(
         target=run,
@@ -633,6 +689,9 @@ def run_async(
             servo_state,
             servo_settings_path,
             sound_state,
+            return_sensor,
+            return_history,
+            return_temp_state,
         ),
     )
     p.start()
