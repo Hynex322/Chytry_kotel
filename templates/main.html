@@ -30,63 +30,80 @@
             }
             .main {
                 width: 100%;
-                max-width: 1040px;
+                max-width: 920px;
                 margin: 0 auto;
                 text-align: center;
             }
             .main h1 {
-                margin: 0 0 8px 0;
-                font-size: 1.65rem;
+                margin: 0 0 10px 0;
+                font-size: 1.7rem;
             }
             .stats {
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                gap: 24px;
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 14px;
+                align-items: stretch;
                 font-size: 1rem;
-                line-height: 1.45;
-                margin-bottom: 8px;
+                line-height: 1.4;
+                margin-bottom: 12px;
             }
             .stats-temps {
-                text-align: left;
+                background-color: #3a3a3a;
+                border: 2px solid #222;
+                border-radius: 10px;
+                padding: 10px 16px;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                gap: 6px;
+                text-align: center;
             }
             .stats-main {
-                font-size: 1.3rem;
+                font-size: 1.38rem;
                 font-weight: bold;
+            }
+            .stats-sub {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                font-size: 0.92rem;
+                color: #d8d8d8;
             }
             .bar {
                 width: 100%;
-                max-width: 520px;
-                border-radius: 10px;
-                height: 7px;
-                background-color: #666;
-                margin: 6px auto 10px;
+                max-width: none;
+                border-radius: 999px;
+                height: 8px;
+                background-color: #555;
+                margin: 2px 0 0;
                 overflow: hidden;
             }
             .inner {
-                border-radius: 10px;
+                border-radius: 999px;
                 height: 100%;
                 background-color: #0099CC;
                 transition-duration: 250ms;
             }
             .graph {
                 border-radius: 10px;
-                background-color: #666;
-                height: 300px;
+                background-color: #4a4a4a;
+                border: 2px solid #222;
+                height: 265px;
                 width: 100%;
-                max-width: 760px;
+                max-width: 920px;
                 margin: 12px auto 0;
-                padding: 14px 12px 10px;
+                padding: 14px 16px 10px;
                 display: flex;
                 flex-direction: row;
                 justify-content: center;
                 align-items: flex-end;
-                gap: 8px;
+                gap: 10px;
             }
             .column {
                 flex: 1 1 0;
                 min-width: 0;
-                max-width: 62px;
+                max-width: 78px;
                 height: 100%;
                 display: flex;
                 flex-direction: column;
@@ -108,7 +125,7 @@
             }
             .column .in {
                 width: 100%;
-                max-width: 50px;
+                max-width: 62px;
                 border-radius: 5px;
                 background-color: #0099CC;
                 transition-duration: 250ms;
@@ -178,16 +195,26 @@
                 z-index: 100;
             }
             .actions-table {
+                display: block;
                 width: 100%;
-                max-width: 520px;
+                max-width: 920px;
                 margin: 0 auto;
                 border-collapse: separate;
-                border-spacing: 5px;
-                table-layout: fixed;
+                border-spacing: 0;
                 background: transparent;
                 border: none;
             }
+            .actions-table tbody {
+                display: block;
+                width: 100%;
+            }
+            .actions-table tr {
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                gap: 10px;
+            }
             .actions-table td {
+                display: block;
                 border: 2px solid #1f1f1f;
                 border-radius: 10px;
                 padding: 3px;
@@ -501,7 +528,7 @@
                 display: grid;
                 grid-template-columns: 1fr 1fr;
                 gap: 14px;
-                align-items: start;
+                align-items: stretch;
             }
             .devices-overview-group {
                 background-color: #424242;
@@ -642,10 +669,11 @@
                 display: flex;
                 align-items: center;
                 gap: 12px;
-                width: 340px;
-                max-width: 380px;
+                width: 100%;
+                max-width: none;
+                height: 100%;
                 margin: 0;
-                padding: 8px 12px;
+                padding: 10px 16px;
                 background-color: #3a3a3a;
                 border: 2px solid #222;
                 border-radius: 10px;
@@ -742,13 +770,14 @@
             }
             .kasa-hub-indicator.is-connected,
             .kasa-hub-indicator.is-unknown {
-                padding: 4px 10px;
-                font-size: 11px;
+                padding: 5px 11px;
+                font-size: 12px;
                 font-weight: 500;
-                color: rgba(255, 255, 255, 0.58);
+                line-height: 1.2;
+                color: rgba(255, 255, 255, 0.68);
                 background-color: rgba(255, 255, 255, 0.06);
-                border: 1px solid rgba(255, 255, 255, 0.14);
-                opacity: 0.78;
+                border: 1px solid rgba(255, 255, 255, 0.16);
+                opacity: 0.85;
             }
             .kasa-hub-indicator.is-connected:hover,
             .kasa-hub-indicator.is-unknown:hover {
@@ -796,16 +825,61 @@
                 }
             }
 
+            .decline-mute-btn {
+                position: fixed;
+                top: 12px;
+                right: 12px;
+                z-index: 90;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                white-space: nowrap;
+                line-height: 1.2;
+                border-radius: 999px;
+                cursor: pointer;
+                font-family: inherit;
+                transition: all 200ms ease;
+                -webkit-tap-highlight-color: transparent;
+            }
+            .decline-mute-btn.is-unmuted {
+                padding: 5px 11px;
+                font-size: 12px;
+                font-weight: 600;
+                color: rgba(255, 255, 255, 0.85);
+                background-color: rgba(255, 255, 255, 0.08);
+                border: 1px solid rgba(255, 255, 255, 0.22);
+            }
+            .decline-mute-btn.is-unmuted:hover {
+                color: #ffffff;
+                background-color: rgba(255, 255, 255, 0.16);
+                border-color: rgba(255, 255, 255, 0.4);
+            }
+            .decline-mute-btn.is-muted {
+                padding: 5px 11px;
+                font-size: 12px;
+                font-weight: 700;
+                color: #fff;
+                background-color: #b83232;
+                border: 1px solid #ff8a80;
+                box-shadow: 0 0 10px rgba(255, 68, 68, 0.45);
+            }
+            .decline-mute-btn.is-muted:hover {
+                background-color: #cb3b3b;
+                box-shadow: 0 0 14px rgba(255, 68, 68, 0.65);
+            }
+
             @media (max-width: 760px) {
                 .stats {
-                    display: block;
+                    grid-template-columns: 1fr;
+                    gap: 10px;
                 }
-                .stats-temps {
-                    text-align: center;
+                .stats-sub {
+                    justify-content: center;
+                    gap: 16px;
                 }
                 .servo-visual {
-                    width: auto;
-                    margin: 8px auto 4px;
+                    width: 100%;
+                    margin: 0;
                 }
                 .kasa-panel {
                     grid-template-columns: 1fr;
@@ -821,11 +895,19 @@
                 .kasa-hub-indicator {
                     top: 8px;
                     left: 8px;
-                    max-width: calc(100vw - 16px);
+                    max-width: calc(100vw - 144px);
                 }
                 .kasa-hub-indicator.is-disconnected {
                     font-size: 12px;
                     padding: 6px 10px;
+                }
+                .decline-mute-btn,
+                .decline-mute-btn.is-unmuted,
+                .decline-mute-btn.is-muted {
+                    top: 8px;
+                    right: 8px;
+                    padding: 4px 9px;
+                    font-size: 11px;
                 }
                 body {
                     padding: 10px 8px 20px;
@@ -844,7 +926,6 @@
                     display: block;
                 }
                 .actions-table tr {
-                    display: grid;
                     grid-template-columns: 1fr 1fr;
                     gap: 8px;
                 }
@@ -931,13 +1012,27 @@
             <span id="kasa-hub-text">Kasa Hub…</span>
         </div>
         {% endif %}
+        {% set init_decline_enabled = decline_alert_enabled|default(true) %}
+        <button
+            type="button"
+            id="decline-mute-btn"
+            class="decline-mute-btn {{ 'is-unmuted' if init_decline_enabled else 'is-muted' }}"
+            aria-pressed="{{ 'false' if init_decline_enabled else 'true' }}"
+            title="{{ 'Pípání při poklesu teploty je zapnuto. Kliknutím ztlumíte (alarm přehřátí a SOS zůstanou aktivní).' if init_decline_enabled else 'Pípání při poklesu teploty je ztlumeno (alarm přehřátí a SOS zůstávají aktivní). Kliknutím znovu zapnete.' }}"
+            onclick="toggleDeclineAlertMute()">
+            <span id="decline-mute-icon" aria-hidden="true">{{ '🔊' if init_decline_enabled else '🔇' }}</span>
+            <span id="decline-mute-text">{{ 'Zvuk poklesu' if init_decline_enabled else 'Ztlumeno' }}</span>
+        </button>
         <div class="main">
             <h1>Kotel</h1>
             <div class="stats">
                 <div class="stats-temps">
                     <div class="stats-main">Teplota: <span id="temp-label">{{ temp }}</span> °C</div>
-                    <div>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</div>
-                    <div>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</div>
+                    <div class="stats-sub">
+                        <span>Max. teplota: <span id="tempMax-label">{{ server_maxTemp }}</span> °C</span>
+                        <span>Prům. teplota: <span id="tempAvg-label">{{ server_averageTemp }}</span> °C</span>
+                    </div>
+                    <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
                 </div>
                 {% set init_mode = servo_mode|default('auto') %}
                 {% set init_pct = servo_percent if servo_percent is not none else (0 if init_mode == 'prikladani' else none) %}
@@ -985,7 +1080,6 @@
                     </div>
                 </div>
             </div>
-            <div class="bar"><div class="inner" id="bar-in" style="width: 0%"></div></div>
 
             <table class="actions-table">
             <tr>
@@ -1418,6 +1512,63 @@
             ajax("/temp", "get", update_ajax);
             refreshKasaState();
             refreshServoState();
+            refreshSoundState();
+        }
+
+        function updateDeclineMuteUI(declineEnabled)
+        {
+            var btn = document.getElementById("decline-mute-btn");
+            var iconEl = document.getElementById("decline-mute-icon");
+            var textEl = document.getElementById("decline-mute-text");
+            if (!btn) { return; }
+
+            var enabled = (declineEnabled !== false);
+            var muted = !enabled;
+            btn.className = "decline-mute-btn " + (enabled ? "is-unmuted" : "is-muted");
+            btn.setAttribute("aria-pressed", muted ? "true" : "false");
+            btn.setAttribute(
+                "title",
+                enabled
+                    ? "Pípání při poklesu teploty je zapnuto. Kliknutím ztlumíte (alarm přehřátí a SOS zůstanou aktivní)."
+                    : "Pípání při poklesu teploty je ztlumeno (alarm přehřátí a SOS zůstávají aktivní). Kliknutím znovu zapnete."
+            );
+            if (iconEl) {
+                iconEl.textContent = enabled ? "🔊" : "🔇";
+            }
+            if (textEl) {
+                textEl.textContent = enabled ? "Zvuk poklesu" : "Ztlumeno";
+            }
+        }
+
+        function refreshSoundState()
+        {
+            fetch("/api/sound", { cache: "no-store" })
+                .then(function(resp) { return resp.ok ? resp.json() : null; })
+                .then(function(data) {
+                    if (data && typeof data.decline_alert_enabled === "boolean") {
+                        updateDeclineMuteUI(data.decline_alert_enabled);
+                    }
+                })
+                .catch(function() {});
+        }
+
+        function toggleDeclineAlertMute()
+        {
+            fetch("/api/sound/mute", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({})
+            })
+                .then(function(resp) {
+                    if (!resp.ok) { throw new Error("Chyba serveru"); }
+                    return resp.json();
+                })
+                .then(function(data) {
+                    if (data && typeof data.decline_alert_enabled === "boolean") {
+                        updateDeclineMuteUI(data.decline_alert_enabled);
+                    }
+                })
+                .catch(function() {});
         }
 
         var kasaThresholdsDirty = false;

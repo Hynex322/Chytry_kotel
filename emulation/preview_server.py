@@ -213,6 +213,7 @@ def configure_preview_server(tmpdir: str, temperature: float = 68.5) -> None:
         "gpio_pin": DEFAULT_SERVO_PIN,
         "shutdown_requested": False,
     }
+    Server.server_sound_state = {"decline_alert_enabled": True}
 
 
 def main() -> None:

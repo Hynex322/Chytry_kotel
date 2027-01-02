@@ -107,6 +107,7 @@ kasa_controller = None
 kasa_state = None
 servo_controller = None
 servo_state = None
+sound_state = None
 server_process = None
 history_60 = []  # list pro vypocet prumeru za 60 minut
 manager = None
@@ -158,7 +159,7 @@ def _run_power_action(action):
 
 def init_shared_state():
     """Inicializuje sdílený stav a objekty bez otevření GPIO a bez spuštění vláken."""
-    global tmp_sensor, kasa_controller, kasa_state, servo_controller, servo_state
+    global tmp_sensor, kasa_controller, kasa_state, servo_controller, servo_state, sound_state
     global manager, maxTemp, averageTemp, history
     global alarm_active, _suppress_prikladani_on_release
 
@@ -227,6 +228,7 @@ def init_shared_state():
         "devices_updated_at": None,
     })
     servo_state = manager.dict({**servo_controller.get_status(), "shutdown_requested": False})
+    sound_state = manager.dict({"decline_alert_enabled": True})
 
     # definice jak casto se spusti ulozeni prumerne teploty
     schedule.clear()
@@ -312,6 +314,16 @@ def _publish_servo_state():
         servo_state.update(servo_controller.get_status())
     except Exception:
         pass
+
+
+def is_decline_alert_enabled():
+    """Zjistí, zda je zapnuté pípání při poklesu teploty (nepersistováno, výchozí True)."""
+    if sound_state is None:
+        return True
+    try:
+        return bool(sound_state.get("decline_alert_enabled", True))
+    except Exception:
+        return True
 
 
 def is_shutdown_requested():
@@ -440,7 +452,7 @@ def init_system(start_kasa_worker=True):
 
 def cleanup_system():
     """Bezpečně ukončí vlákna, webový server a uvolní GPIO linky pro lgpio/rpi-lgpio."""
-    global server_process, manager, kasa_state, servo_state
+    global server_process, manager, kasa_state, servo_state, sound_state
 
     _stop_event.set()
 
@@ -483,6 +495,7 @@ def cleanup_system():
         manager = None
         kasa_state = None
         servo_state = None
+        sound_state = None
 
     if hasattr(GPIO, "cleanup"):
         try:
@@ -575,6 +588,9 @@ def Reboot():
     _run_power_action("reboot")
 
 def Decline_alert():
+    if not is_decline_alert_enabled():
+        print("[sound] Pípání při poklesu teploty je ztlumeno (mute).")
+        return
     sirena.high() #siren_relay.on()
     time.sleep(0.3)
     sirena.low() #siren_relay.off()
@@ -849,6 +865,7 @@ if __name__ == '__main__':
             kasa_settings_path=KASA_SETTINGS_PATH,
             servo_state=servo_state,
             servo_settings_path=SERVO_SETTINGS_PATH,
+            sound_state=sound_state,
         )
         # Server.run_remote(tmp_sensor, url=remote_url, key=remote_key)
 

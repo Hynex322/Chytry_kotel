@@ -50,6 +50,22 @@ server_kasa_state = None
 server_kasa_settings_path = None
 server_servo_state = None
 server_servo_settings_path = None
+server_sound_state = None
+
+
+def _ensure_sound_state():
+    global server_sound_state
+    if server_sound_state is None:
+        server_sound_state = {"decline_alert_enabled": True}
+    return server_sound_state
+
+
+def _sound_state_payload():
+    enabled = bool(_ensure_sound_state().get("decline_alert_enabled", True))
+    return {
+        "decline_alert_enabled": enabled,
+        "muted": not enabled,
+    }
 
 
 def _ensure_kasa_state():
@@ -176,6 +192,7 @@ def index():
     temp_display = round(current_temp, 1) if current_temp is not None else "N/A"
     kasa_payload = _kasa_state_payload()
     servo_payload = _servo_state_payload()
+    sound_payload = _sound_state_payload()
     return render_template(
         'main.html', 
         temp=temp_display,
@@ -207,7 +224,26 @@ def index():
         servo_pwm_backend=servo_payload["pwm_backend"],
         servo_label=servo_payload["label"],
         servo_percent=servo_payload["current_percent"],
+        decline_alert_enabled=sound_payload["decline_alert_enabled"],
     )
+
+
+@app.route("/api/sound", methods=["GET"])
+def api_sound_get():
+    return jsonify(_sound_state_payload())
+
+
+@app.route("/api/sound/mute", methods=["POST"])
+def api_sound_mute():
+    state = _ensure_sound_state()
+    data = request.get_json(silent=True) or {}
+    if "muted" in data:
+        state["decline_alert_enabled"] = not bool(data["muted"])
+    elif "decline_alert_enabled" in data:
+        state["decline_alert_enabled"] = bool(data["decline_alert_enabled"])
+    else:
+        state["decline_alert_enabled"] = not bool(state.get("decline_alert_enabled", True))
+    return jsonify(_sound_state_payload())
 
 
 @app.route("/api/kasa", methods=["GET"])
@@ -547,10 +583,12 @@ def run(
     kasa_settings_path=None,
     servo_state=None,
     servo_settings_path=None,
+    sound_state=None,
 ):
     global sensor, server_history, server_maxTemp, server_averageTemp, server_temp_warn
     global server_kasa_state, server_kasa_settings_path
     global server_servo_state, server_servo_settings_path
+    global server_sound_state
     sensor = tmp_sensor
     server_history = history
     server_maxTemp = max_temp  # Sdílená proměnná
@@ -560,8 +598,10 @@ def run(
     server_kasa_settings_path = kasa_settings_path
     server_servo_state = servo_state
     server_servo_settings_path = servo_settings_path
+    server_sound_state = sound_state
     _ensure_kasa_state()
     _ensure_servo_state()
+    _ensure_sound_state()
 
     port = int(os.environ.get("KOTEL_PORT", 80))
     app.run(host='0.0.0.0', port=port, debug=False, use_reloader=False)
@@ -577,6 +617,7 @@ def run_async(
     kasa_settings_path=None,
     servo_state=None,
     servo_settings_path=None,
+    sound_state=None,
 ):
     p = multiprocessing.Process(
         target=run,
@@ -591,6 +632,7 @@ def run_async(
             kasa_settings_path,
             servo_state,
             servo_settings_path,
+            sound_state,
         ),
     )
     p.start()
